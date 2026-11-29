@@ -176,7 +176,8 @@ export default class DIALManager {
 
     const serialNumber = await appApi.getSerialNumber().catch(() => "") || "DefaultSLNO";
     const model = await this.xcastApi.getModelName().catch(() => "") || ("RDK" + GLOBALS.deviceType);
-    const friendlyName = model + (serialNumber.length < 6 ? serialNumber : serialNumber.slice(-6));
+    const friendlyName = appApi.getUserFriendlyName() ||
+      (model + (serialNumber.length < 6 ? serialNumber : serialNumber.slice(-6)));
 
     this.LOG(`Set friendly name to: ${friendlyName}`);
       await appApi.setFriendlyName(friendlyName).catch(err => {
