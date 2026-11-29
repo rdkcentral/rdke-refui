@@ -306,6 +306,7 @@ export default class AppController {
    * @param {string} [intent]
    */
   async launch(id, intent) {
+    this.launchedAppId = id;
     await AppManager.get().launchApp(id, intent);
   }
 
