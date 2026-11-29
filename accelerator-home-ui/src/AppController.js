@@ -310,10 +310,6 @@ export default class AppController {
     await AppManager.get().launchApp(id, intent);
   }
 
-  isLaunched(id) {
-    return id === this.launchedAppId;
-  }
-
   async sendIntent(id, intent) {
     await AppManager.get().sendIntent(id, intent);
   }

@@ -29,15 +29,23 @@ let instance = null;
 const DIAL_APPS = {
   "YouTube": {
     id: "com.rdkcentral.youtube",
-    url: "https://www.youtube.com/tv",
     cors: ".youtube.com",
   },
   "Netflix": {
     id: "com.rdkcentral.Netflix",
-    url: "",
     cors: ".netflix.com",
   }
 };
+
+function dialIntent(action, data) {
+  return JSON.stringify({
+    action,
+    context: {
+      source: "DIAL",
+    },
+    data,
+  });
+}
 
 export default class DIALManager {
   /**
@@ -274,15 +282,9 @@ export default class DIALManager {
     try {
       switch (event) {
         case 'onApplicationLaunchRequest': {
-          const pairingCode = notification.strPayLoad;
-          const additionalDataUrl = notification.strAddDataUrl;
-          const params = `&inApp=${this.appController.isLaunched(desc.id)}&launch=dial`;
-          const url = `${desc.url}?${pairingCode}&additionalDataUrl=${additionalDataUrl}${params}`;
-          const intent = JSON.stringify({
-            action: url,
-            context: {
-              source: "DIAL",
-            },
+          const intent = dialIntent("launch", {
+            dialPayload: notification.strPayLoad,
+            additionalDataUrl: notification.strAddDataUrl,
           });
           const isActive = this.appController.getAppLifecycleState(desc.id) === 'APP_STATE_ACTIVE';
         if (isActive) {
@@ -295,16 +297,11 @@ export default class DIALManager {
         case 'onApplicationHideRequest':
           await this.appController.close(desc.id);
           break;
-        case 'onApplicationResumeRequest': {
-          const url = notification.parameters?.url;
-
+        case 'onApplicationResumeRequest':
           if (this.appController.getAppLifecycleState(desc.id) !== 'APP_STATE_ACTIVE') {
-            await this.appController.launch(desc.id, url);
-          } else {
-            await this.appController.sendIntent(desc.id, url);
+            await this.appController.launch(desc.id);
           }
           break;
-        }
         case 'onApplicationStopRequest':
           await this.appController.terminate(desc.id);
           break;
