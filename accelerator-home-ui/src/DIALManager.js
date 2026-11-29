@@ -96,6 +96,9 @@ export default class DIALManager {
     let state = 'stopped';
 
     switch (appControllerState) {
+      case undefined:
+      case 'APP_STATE_UNLOADED':
+      case 'APP_STATE_LOADING':
       case 'APP_STATE_INITIALIZING':
         break;
       case 'APP_STATE_ACTIVE':
@@ -117,6 +120,7 @@ export default class DIALManager {
     const appState = {
       applicationName,
       state,
+      applicationId: "",
     };
 
     this.LOG(`Set ${applicationName} state to ${state}`);
