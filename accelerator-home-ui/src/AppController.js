@@ -238,6 +238,16 @@ export default class AppController {
 
       if (data.oldState === data.newState) return;
 
+      this.appLifecycleStates.set(data.appId, data.newState);
+
+      for (const listener of this.appLifecycleStateListeners) {
+        try {
+          listener(data.appId, data.newState);
+        } catch (err) {
+          this.ERR(`${err} in onAppLifecycleStateChanged listener`);
+        }
+      }
+
       try {
         if (data.appId === this.launchedAppId && data.newState === "APP_STATE_ACTIVE") {
           GLOBALS.topmostApp = data.appId;
@@ -253,16 +263,6 @@ export default class AppController {
         }
       } catch (err) {
         this.ERR(`onAppLifecycleStateChanged: ${err}`);
-      }
-
-      this.appLifecycleStates.set(data.appId, data.newState);
-
-      for (const listener of this.appLifecycleStateListeners) {
-        try {
-          listener(data.appId, data.newState);
-        } catch (err) {
-          this.ERR(`${err} in onAppLifecycleStateChanged listener`);
-        }
       }
     });
 
@@ -306,11 +306,8 @@ export default class AppController {
    * @param {string} [intent]
    */
   async launch(id, intent) {
+    this.launchedAppId = id;
     await AppManager.get().launchApp(id, intent);
-  }
-
-  isLaunched(id) {
-    return id === this.launchedAppId;
   }
 
   async sendIntent(id, intent) {
