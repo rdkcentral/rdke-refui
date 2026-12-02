@@ -249,6 +249,49 @@ export default class App extends Router.App {
 		return this._performKeyPressOPerations(key)
 	}
 
+	_normalizeCecKeyCode(keyCode) {
+		const value = Number(keyCode);
+		if (Number.isNaN(value)) return null;
+
+		switch (value) {
+			case 0x41: return Keymap.AudioVolumeUp;
+			case 0x42: return Keymap.AudioVolumeDown;
+			case 0x43: return Keymap.AudioVolumeMute;
+			case 0x01: return Keymap.ArrowUp;
+			case 0x02: return Keymap.ArrowDown;
+			case 0x03: return Keymap.ArrowLeft;
+			case 0x04: return Keymap.ArrowRight;
+			case 0x00: return Keymap.Enter;
+			case 0x09: return Keymap.Home;
+			case 0x0D: return Keymap.Escape;
+			case 0x20: return 48; // 0
+			case 0x21: return 49; // 1
+			case 0x22: return 50; // 2
+			case 0x23: return 51; // 3
+			case 0x24: return 52; // 4
+			case 0x25: return 53; // 5
+			case 0x26: return 54; // 6
+			case 0x27: return 55; // 7
+			case 0x28: return 56; // 8
+			case 0x29: return 57; // 9
+			default: return null;
+		}
+	}
+
+	_handleHdmiCecKeyPress(notification) {
+		const rawKeyCode = notification &&
+			(notification.keyCode ?? notification.keycode ??
+			 notification.keycodeValue ?? notification.code);
+		const mappedKeyCode = this._normalizeCecKeyCode(rawKeyCode);
+
+		if (mappedKeyCode == null) {
+			this.WARN("Ignoring unsupported HdmiCecSource keyCode");
+			return;
+		}
+
+		RDKWindowManager.get().generateKey(mappedKeyCode);
+	}
+
 	_performKeyPressOPerations(key) {
 		const activePage = Router.activePage && Router.activePage();
 		if (activePage && activePage.updateInProgress && key.keyCode !== Keymap.Power) {
@@ -592,59 +635,9 @@ export default class App extends Router.App {
 		})
 		/********************   RDKUI-303 - PAGE VISIBILITY API **************************/
 
-		//ACTIVATING HDMI CEC PLUGIN
-		appApi.getPluginStatus('org.rdk.HdmiCecSource').then(result => {
-			if (result[0].state === "activated") {
-				this.SubscribeToHdmiCecSourcevent(result[0].state, self.appIdentifiers)
-				let getfriendlyname, getosdname;
-				setTimeout(() => {
-					appApi.getFriendlyName().then(res => {
-						getfriendlyname = res.friendlyName;
-						this.LOG("AppApi getFriendlyName :" + JSON.stringify(getfriendlyname));
-					}).catch(err => {
-						this.ERR("AppApi getFriendlyName Error: " + JSON.stringify(err));
-					})
-					cecApi.getOSDName().then(result => {
-						getosdname = result.name;
-						this.LOG("CECApi getOSDName :" + JSON.stringify(getosdname));
-						if (getfriendlyname !== getosdname) {
-							cecApi.setOSDName(getfriendlyname);
-						}
-					}).catch(err => {
-						this.ERR("CECApi getOSDName Error :" + JSON.stringify(err));
-					})
-				}, 5000);
-				cecApi.getActiveSourceStatus().then((res) => {
-					Storage.set("UICacheCECActiveSourceStatus", res);
-					this.LOG("App getActiveSourceStatus: " + JSON.stringify(res) + " UICacheCECActiveSourceStatus:" + JSON.stringify(Storage.get("UICacheCECActiveSourceStatus")));
-				});
-			} else {
-				cecApi.activate().then(() => {
-					let getfriendlyname, getosdname;
-					setTimeout(() => {
-						appApi.getFriendlyName().then(res => {
-							getfriendlyname = res.friendlyName;
-							this.LOG("AppApi getFriendlyName :" + JSON.stringify(getfriendlyname));
-						}).catch(err => {
-							this.ERR("AppApi getFriendlyName Error: " + JSON.stringify(err));
-						})
-						cecApi.getOSDName().then(result => {
-							getosdname = result.name;
-							this.LOG("CECApi getOSDName :" + JSON.stringify(getosdname));
-							if (getfriendlyname !== getosdname) {
-								cecApi.setOSDName(getfriendlyname);
-							}
-						}).catch(err => {
-							this.ERR("CECApi getOSDName Error :" + JSON.stringify(err));
-						})
-					}, 5000);
-					cecApi.getActiveSourceStatus().then((res) => {
-						Storage.set("UICacheCECActiveSourceStatus", res);
-						this.LOG("App getActiveSourceStatus: " + JSON.stringify(res) + " UICacheCECActiveSourceStatus:" + JSON.stringify(Storage.get("UICacheCECActiveSourceStatus")));
-			});
-				}).catch((err) => this.ERR(JSON.stringify(err)))
-			}
-		})
+		// Setup asynchronously so initialization is not blocked
+		this._setupHdmiCecSource();
+
 		this._subscribeToIOPortNotifications();
 		this._updateLanguageToDefault();
 		this._activatePlugin(
@@ -677,6 +670,38 @@ export default class App extends Router.App {
 		DIALManager.get().start().catch(err => {
 			console.error(`DIALManager.start() failed: ${err}`);
 		});
+	}
+
+	async _setupHdmiCecSource() {
+		try {
+			const result = await appApi.getPluginStatus(
+				'org.rdk.HdmiCecSource'
+			);
+
+			if (result[0].state !== "activated") {
+				await cecApi.activate();
+			}
+
+			// Subscribe after activation to avoid losing listeners
+			this.SubscribeToHdmiCecSourcevent(
+				"activated",
+				this.appIdentifiers
+			);
+
+			setTimeout(async () => {
+				const friendlyName = (await appApi.getFriendlyName()).friendlyName;
+				const osdName = (await cecApi.getOSDName()).name;
+
+				if (friendlyName !== osdName) {
+					await cecApi.setOSDName(friendlyName);
+				}
+			}, 5000);
+
+			const status = await cecApi.getActiveSourceStatus();
+			Storage.set("UICacheCECActiveSourceStatus", status);
+		} catch (err) {
+			this.ERR("HdmiCecSource setup Error: " + JSON.stringify(err));
+		}
 	}
 
 	_startMaintenanceRebootPolling() {
@@ -1027,6 +1052,14 @@ export default class App extends Router.App {
 	SubscribeToHdmiCecSourcevent(state, appIdentifiers) {
 		switch (state) {
 			case "activated":
+				this.LOG("Subscribing HdmiCecSource events");
+
+				if (this.hdmiCecListenersAdded) {
+					this._registerHdmiCecEvents();
+					break;
+				}
+				this.hdmiCecListenersAdded = true;
+
 				this.onApplicationStateChanged = thunder.on("org.rdk.HdmiCecSource", "onActiveSourceStatusUpdated", notification => {
 					this.LOG(new Date().toISOString() + " onActiveSourceStatusUpdated " + JSON.stringify(notification))
 					if (notification.status != Storage.get("UICacheCECActiveSourceStatus")) {
@@ -1048,12 +1081,51 @@ export default class App extends Router.App {
 					} else {
 						this.WARN("App HdmiCecSource onActiveSourceStatusUpdated discarding.");
 					}
-				})
+				}, err => this.ERR(JSON.stringify(err)))
+
+				this.hdmiCecSourceKeyPressListener = thunder.on(
+					"org.rdk.HdmiCecSource",
+					"onKeyPressEvent",
+					notification => this._handleHdmiCecKeyPress(notification),
+					err => this.ERR(JSON.stringify(err))
+				);
+
+				this.hdmiCecSourceKeyReleaseListener = thunder.on(
+					"org.rdk.HdmiCecSource",
+					"onKeyReleaseEvent",
+					notification => {
+						this.LOG("HdmiCecSource onKeyReleaseEvent");
+					},
+					err => this.ERR(JSON.stringify(err))
+				);
+
+				this._registerHdmiCecEvents();
 				break;
+
 			case "deactivated":
-				this.onApplicationStateChanged.dispose()
+				this.hdmiCecListenersAdded = false;
+				this.onApplicationStateChanged?.dispose();
+				this.hdmiCecSourceKeyPressListener?.dispose();
+				this.hdmiCecSourceKeyReleaseListener?.dispose();
 				break;
 		}
+	}
+
+	_registerHdmiCecEvents() {
+		[
+			"onActiveSourceStatusUpdated",
+			"onKeyPressEvent",
+			"onKeyReleaseEvent"
+		].forEach(event => {
+			thunder.call(
+				"org.rdk.HdmiCecSource",
+				"register",
+				{
+					event,
+					id: "client.org.rdk.HdmiCecSource.events"
+				}
+			);
+		});
 	}
 
 	_getPowerStateWhileReboot() {
