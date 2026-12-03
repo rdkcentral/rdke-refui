@@ -689,11 +689,15 @@ export default class App extends Router.App {
 			);
 
 			setTimeout(async () => {
-				const friendlyName = (await appApi.getFriendlyName()).friendlyName;
-				const osdName = (await cecApi.getOSDName()).name;
+				try {
+					const friendlyName = (await appApi.getFriendlyName()).friendlyName;
+					const osdName = (await cecApi.getOSDName()).name;
 
-				if (friendlyName !== osdName) {
-					await cecApi.setOSDName(friendlyName);
+					if (friendlyName !== osdName) {
+						await cecApi.setOSDName(friendlyName);
+					}
+				} catch (err) {
+					this.ERR("HdmiCecSource OSD name sync Error: " + JSON.stringify(err));
 				}
 			}, 5000);
 

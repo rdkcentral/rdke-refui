@@ -177,8 +177,8 @@ export default class RDKWindowManager {
                 keys: JSON.stringify({
                     keys: [{
                         keyCode: keyCode,
-                        delay: 0.2,
-                        modifiers: ["shift"]
+                        delay: 0,
+                        modifiers: []
                     }]
                 })
             };
