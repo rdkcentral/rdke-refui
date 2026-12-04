@@ -170,9 +170,19 @@ export default class RDKWindowManager {
                 })
         })
     }
-    generateKey(client,keyCode,modifiers,duration)    {
+    generateKey(keyCode)    {
         return new Promise((resolve, reject) => {
-            this.thunder.call(this.callsign, 'generateKey', { "client":client, "keyCode":keyCode, "modifiers":modifiers, "duration":duration })
+            // The plugin expects "keys" as a JSON-encoded string.
+            const params = {
+                keys: JSON.stringify({
+                    keys: [{
+                        keyCode: keyCode,
+                        delay: 0,
+                        modifiers: []
+                    }]
+                })
+            };
+            this.thunder.call(this.callsign, 'generateKey', params)
                 .then(response => {
                     resolve(response)
                     this.INFO("generateKey response: " + JSON.stringify(response));
