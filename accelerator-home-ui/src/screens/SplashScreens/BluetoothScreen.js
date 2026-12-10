@@ -29,6 +29,20 @@ var bluetoothApi = new BluetoothApi();
 const _thunder = ThunderJS(CONFIG.thunderConfig)
 
 export default class BluetoothScreen extends Lightning.Component {
+    constructor(...args) {
+        super(...args);
+        this.INFO = console.info;
+        this.LOG = console.log;
+        this.ERR = console.error;
+        this.WARN = console.warn;
+        this.scanTrigger = null;
+        this.rcStatusListener = null;
+        this.bluetoothDiscoveryListener = null;
+        this.pairingInitialized = false;
+        this.voiceRcuPluginUsed = null;
+        this.screenFlowStarted = false;
+    }
+
     static _template() {
         return {
             w: 1920,
@@ -127,151 +141,256 @@ export default class BluetoothScreen extends Lightning.Component {
         }
     }
 
-    _active() {
-        this.timeout = 30;
-    }
-
     _PairingApis() {
         //bluetoothApi.btactivate().then(enableResult =>{
         //  console.log('1')
         bluetoothApi.enable().then(res => {
-            console.log("SplashBluetoothScreen enable result: ", res)
+            this.LOG("SplashBluetoothScreen enable result: " + JSON.stringify(res))
             bluetoothApi.startScanBluetooth().then(startScanresult => {
-                console.log('SplashBluetoothScreen startScanresult ', startScanresult)
-                var SubscribeEvent = _thunder.on('org.rdk.Bluetooth', 'onDiscoveredDevice', notification => {
+                this.LOG('SplashBluetoothScreen startScanresult ' + JSON.stringify(startScanresult))
+                this.tag('Info').text.text = Language.translate('Please put the remote in pairing mode') + ': ' + Language.translate('Scanning') + '...';
+                this.bluetoothDiscoveryListener = _thunder.on('org.rdk.Bluetooth', 'onDiscoveredDevice', notification => {
                     bluetoothApi.getDiscoveredDevices().then((getdocoveredInfo) => {
-                        console.log('SplashBluetoothScreen onDiscoveredDevice ', getdocoveredInfo[0].name)
-                        this.tag('Info').text.text = `pairing this device ${getdocoveredInfo[0].name}`
+                        if (!getdocoveredInfo || getdocoveredInfo.length === 0) {
+                            this.LOG('SplashBluetoothScreen onDiscoveredDevice: empty list, skipping pair');
+                            return;
+                        }
+                        this.LOG('SplashBluetoothScreen onDiscoveredDevice ' + JSON.stringify(getdocoveredInfo[0].name))
                         //bluetoothApi.connect(getdocoveredInfo[0].deviceID, getdocoveredInfo[0].deviceType).then(connectresult=>{
                         //  console.log("connectresult",connectresult)
                         bluetoothApi.pair(getdocoveredInfo[0].deviceID).then(Pairresult => {
-                            console.log("SplashBluetoothScreen Pairresult", Pairresult)
+                            this.LOG("SplashBluetoothScreen Pairresult" + JSON.stringify(Pairresult))
                             bluetoothApi.getConnectedDevices().then(getCdresult => {
-                                console.log("SplashBluetoothScreen getConnectedDevices", getCdresult)
+                                this.LOG("SplashBluetoothScreen getConnectedDevices" + JSON.stringify(getCdresult))
                                 bluetoothApi.getPairedDevices().then(getpairedDevices => {
-                                    console.log("SplashBluetoothScreen getpairedDevices", getpairedDevices)
+                                    this.LOG("SplashBluetoothScreen getpairedDevices" + JSON.stringify(getpairedDevices))
                                     bluetoothApi.stopScan().then(stopScan => {
-                                        console.log("SplashBluetoothScreen stopscan", stopScan)
-                                        SubscribeEvent.dispose();
+                                        this.LOG("SplashBluetoothScreen stopscan" + JSON.stringify(stopScan))
+                                        if (this.bluetoothDiscoveryListener) {
+                                            this.bluetoothDiscoveryListener.dispose();
+                                            this.bluetoothDiscoveryListener = null;
+                                        }
                                         //bluetoothApi.disable().then(disable =>{
                                         //console.log("disable")
                                         bluetoothApi.deactivateBluetooth().then(deactivateBluetooth => {
-                                            console.log("SplashBluetoothScreen DeactivatedBluetooth", deactivateBluetooth)
+                                            this.LOG("SplashBluetoothScreen DeactivatedBluetooth" + JSON.stringify(deactivateBluetooth))
                                             if (Router.getActiveHash() === "splash/bluetooth") {
                                                 Router.navigate('splash/language')
                                             }
                                         })
-
                                     })
-                                        .catch(err => {
-                                            console.error(`SplashBluetoothScreen cant stopscan device : ${JSON.stringify(err)}`)
-                                        })
-                                })
                                     .catch(err => {
-                                        console.error(`SplashBluetoothScreen cant getpaired device : ${JSON.stringify(err)}`)
+                                        this.ERR(`SplashBluetoothScreen can't stop scan device : ${JSON.stringify(err)}`)
                                     })
-                            })
-                                .catch(err => {
-                                    console.error(`SplashBluetoothScreen Can't getconnected device : ${JSON.stringify(err)}`)
                                 })
-                        })
-                            .catch(err => {
-                                console.error(`SplashBluetoothScreen Can't pair device : ${JSON.stringify(err)}`)
+                                .catch(err => {
+                                    this.ERR("SplashBluetoothScreen getpairedDevices failed : " + JSON.stringify(err))
+                                })
                             })
+                            .catch(err => {
+                                this.ERR("SplashBluetoothScreen getConnectedDevices failed : " + JSON.stringify(err))
+                            })
+                        })
+                        .catch(err => {
+                            this.ERR(`SplashBluetoothScreen Can't pair device : ${JSON.stringify(err)}`)
+                        })
                     })
                 })
             })
-                .catch(err => {
-                    console.error(`Can't scan enable : ${JSON.stringify(err)}`)
-                })
+            .catch(err => {
+                this.ERR("Can't scan enable : " + JSON.stringify(err))
+            })
         })
     }
 
     onStatusCB(cbData) {
-        //console.log("BluetoothScreen cbData:", JSON.stringify(cbData));
+        //console.log("BluetoothScreen cbData:" + JSON.stringify(cbData));
         // getStatus response has 'success' property; notification payload does not have that.
         if ((cbData !== undefined) && (cbData.hasOwnProperty("success") ? cbData.success : true)) {
-            let cbDatastatus
+            let cbDatastatus = {};
             if (Array.isArray(cbData.status)) {
                 cbDatastatus = cbData.status[0] || {};
-              } 
+            }
             else if (cbData.status && typeof cbData.status === 'object') {
                 cbDatastatus = cbData.status;
-              }
-            if (cbDatastatus.remoteData.length) {
+            }
+            const remoteData = Array.isArray(cbDatastatus.remoteData) ? cbDatastatus.remoteData : [];
+            this.LOG("SplashBluetoothScreen onStatusCB state=" + JSON.stringify(cbDatastatus.pairingState) + " remoteDataCount=" + remoteData.length)
+            if (remoteData.length > 0) {
                 //console.log("BluetoothScreen rcPairingApis RemoteData Length ", cbData.status.remoteData.length)
-                cbDatastatus.remoteData.map(item => {
-                    this.tag('Info').text.text = `paired with device ${item.name}`
-                    // Do not clear this.RCTimeout if need to run this in background to reconnect on loss.
-                    // if (this.RCTimeout) {
-                    //     console.log("SplashBluetoothScreen clearTimeout(this.RCTimeout)");
-                    //     Registry.clearTimeout(this.RCTimeout)
-                    // }
-                    // To stop the display counter.
-                    if (Router.getActiveHash() === "splash/bluetooth") {
-                        if (this.timeInterval) {
-                            Registry.clearInterval(this.timeInterval)
-                        }
-                        Registry.setTimeout(() => {
-                            Router.navigate('splash/language')
-                        }, 2000)
+                if (this.scanTrigger) {
+                    Registry.clearTimeout(this.scanTrigger);
+                    this.scanTrigger = null;
+                }
+                this._voiceRcuName = (remoteData[0] && remoteData[0].name) ? remoteData[0].name : '';
+                if (this._voiceRcuName) {
+                    this.tag('Info').text.text = Language.translate('Connected to ') + this._voiceRcuName
+                } else {
+                    this.tag('Info').text.text = Language.translate('Pairing Successful')
+                }
+                // To stop the display counter and navigate once.
+                if (Router.getActiveHash() === "splash/bluetooth") {
+                    if (this.timeInterval) {
+                        Registry.clearInterval(this.timeInterval)
+                        this.timeInterval = null;
                     }
-                })
+                    if (this.navigateTimeout) {
+                        Registry.clearTimeout(this.navigateTimeout);
+                        this.navigateTimeout = null;
+                    }
+                    this.navigateTimeout = Registry.setTimeout(() => {
+                        this.navigateTimeout = null;
+                        Router.navigate('splash/language')
+                    }, 3200)
+                }
             } else {
-                if(cbDatastatus.pairingState != "SEARCHING" && cbDatastatus.pairingState != "PAIRING" ) {
-                    for(let i=0;i<cbDatastatus.netTypesSupported.length;i++)
-                    {
-                        console.log("Netypesupported"+JSON.stringify(cbDatastatus.netTypesSupported[i]))
-                        RCApi.get().startPairing(30,cbDatastatus.netTypesSupported[i]).catch(err => {
-                            console.err("RCInformationScreen startPairing error:", err);
-                        });
+                if (cbDatastatus.pairingState === "PAIRING" || cbDatastatus.pairingState === "SEARCHING") {
+                    if (this.scanTrigger) {
+                        Registry.clearTimeout(this.scanTrigger);
+                        this.scanTrigger = null;
+                    }
+                    this.tag('Info').text.text = Language.translate('Please put the remote in pairing mode') + ': ' + Language.translate('Scanning') + '...';
+                } else if (cbDatastatus.pairingState === "IDLE" || cbDatastatus.pairingState === "FAILED") {
+                    // after 2 seconds, initiate pairing flow if status is IDLE, as there is no paired device.
+                    if (!this.scanTrigger) {
+                        this.scanTrigger = Registry.setTimeout(() => {
+                            this.scanTrigger = null;
+                            RCApi.get().getNetStatus().then(result => {
+                                let latestStatus = {};
+                                if (Array.isArray(result.status)) {
+                                    latestStatus = result.status[0] || {};
+                                } else if (result.status && typeof result.status === 'object') {
+                                    latestStatus = result.status;
+                                }
+
+                                const latestHasRemoteData = Array.isArray(latestStatus.remoteData) && latestStatus.remoteData.length;
+                                const latestInRetryState = latestStatus.pairingState === "IDLE" || latestStatus.pairingState === "FAILED";
+                                if (!latestHasRemoteData && latestInRetryState) {
+                                    RCApi.get().startPairing().then(success => {
+                                        if (success === false && !this.scanTrigger) {
+                                            this.ERR("SplashBluetoothScreen startPairing returned false, retrying...");
+                                            this.scanTrigger = Registry.setTimeout(() => {
+                                                this.scanTrigger = null;
+                                                RCApi.get().startPairing().then(success => {
+                                                    if (success === false) throw new Error('startPairing returned false');
+                                                    this.tag('Info').text.text = Language.translate('Please put the remote in pairing mode') + ': ' + Language.translate('Scanning') + '...';
+                                                }).catch(err => {
+                                                    this.ERR("SplashBluetoothScreen startPairing retry error: " + JSON.stringify(err));
+                                                });
+                                            }, 2000);
+                                        }
+                                    }).catch(err => {
+                                        this.ERR("SplashBluetoothScreen startPairing error: " + JSON.stringify(err));
+                                    });
+                                }
+                            }).catch(err => {
+                                this.ERR("SplashBluetoothScreen getNetStatus before startPairing error: " + JSON.stringify(err));
+                            });
+                        }, 2000);
+                    }
+                } else {
+                    if (this.scanTrigger) {
+                        Registry.clearTimeout(this.scanTrigger);
+                        this.scanTrigger = null;
                     }
                 }
             }
         }
     }
 
-    async rcPairingFlow(activatePlugin = false) {
-        if (activatePlugin) {
-            await RCApi.get().activate().catch(err => {
-                console.error("SplashBluetoothScreen org.rdk.RemoteControl activate error:", err)
-                return;
-            });
-        }
-        _thunder.on('org.rdk.RemoteControl', 'onStatus', data => { this.onStatusCB(data) });
+    async rcPairingFlow() {
+        this.rcStatusListener = _thunder.on('org.rdk.RemoteControl', 'onStatus', data => { this.onStatusCB(data) });
         this.RCTimeout = Registry.setTimeout(() => {
-            RCApi.get().getNetStatus().then(result => { this.onStatusCB(result); });
-        }, 5, true);
+            this.RCTimeout = null;
+            RCApi.get().getNetStatus().then(result => {
+                this.onStatusCB(result);
+                if (!this.scanTrigger) {
+                    let status = Array.isArray(result.status) ? (result.status[0] || {}) :
+                        (result.status && typeof result.status === 'object' ? result.status : {});
+                    const hasRemote = Array.isArray(status.remoteData) && status.remoteData.length > 0;
+                    const inRetryState = status.pairingState === "IDLE" || status.pairingState === "FAILED";
+                    if (!hasRemote && inRetryState) {
+                        this.scanTrigger = Registry.setTimeout(() => {
+                            this.scanTrigger = null;
+                            RCApi.get().startPairing().then(success => {
+                                if (success === false) return Promise.reject(new Error('startPairing returned false'));
+                                this.tag('Info').text.text = Language.translate('Please put the remote in pairing mode') + ': ' + Language.translate('Scanning') + '...';
+                            }).catch(err => {
+                                this.ERR("SplashBluetoothScreen startPairing error: " + JSON.stringify(err));
+                            });
+                        }, 3000);
+                    }
+                }
+            }).catch(err => {
+                this.ERR("SplashBluetoothScreen getNetStatus error: " + JSON.stringify(err));
+                // On failure, schedule startPairing as a recovery so pairing doesn't stall.
+                if (!this.scanTrigger) {
+                    this.scanTrigger = Registry.setTimeout(() => {
+                        this.scanTrigger = null;
+                        RCApi.get().startPairing().then(success => {
+                            if (success === false) return Promise.reject(new Error('startPairing returned false'));
+                            this.tag('Info').text.text = Language.translate('Please put the remote in pairing mode') + ': ' + Language.translate('Scanning') + '...';
+                        }).catch(pairErr => {
+                            this.ERR("SplashBluetoothScreen startPairing after getNetStatus failure error: " + JSON.stringify(pairErr));
+                        });
+                    }, 3000);
+                }
+            });
+        }, 5000);
     }
 
     _init() {
-        appApi.getPluginStatus('org.rdk.RemoteControl').then(result => {
-            if (result[0].state != "activated") {
-                console.log("SplashBluetoothScreen init RemoteControl activate.")
-                this.rcPairingFlow(true);
-            } else {
-                console.log("SplashBluetoothScreen init RemoteControl already activated.")
-                this.rcPairingFlow();
-            }
+        this.pairingInitialized = false;
+    }
+
+    _startScreenFlow() {
+        if (this.screenFlowStarted) {
+            return;
+        }
+        this.screenFlowStarted = true;
+        this.voiceRcuPluginUsed = null;
+        this.timeout = 30;
+        this.initTimer();
+        if (typeof this.scanTrigger === 'undefined') {
+            this.scanTrigger = null;
+        }
+        this._setupPairing();
+    }
+
+    _setupPairing() {
+        if (this.pairingInitialized) {
+            return; // Prevent duplicate setup
+        }
+        this.pairingInitialized = true;
+        appApi.getPluginStatus('org.rdk.RemoteControl').then(() => {
+            // Success means the plugin is available and activated by systemd target.
+            this.rcPairingFlow();
+            this.voiceRcuPluginUsed = true;
         }).catch(err => {
-            console.log('SplashBluetoothScreen getPluginStatus org.rdk.RemoteControl error:', JSON.stringify(err))
+            this.ERR('SplashBluetoothScreen getPluginStatus org.rdk.RemoteControl error: ' + JSON.stringify(err))
             appApi.getPluginStatusParams('org.rdk.Bluetooth').then(pluginresult => {
-                console.log("SplashBluetoothScreen getPluginStatusParams org.rdk.Bluetooth:", pluginresult[1])
+                this.LOG("SplashBluetoothScreen getPluginStatusParams org.rdk.Bluetooth: " + JSON.stringify(pluginresult[1]))
                 if (pluginresult[1] === 'deactivated') {
                     bluetoothApi.btactivate().then(result => {
-                        console.log("SplashBluetoothScreen init pairing bluetooth")
+                        this.LOG("SplashBluetoothScreen init pairing bluetooth" + JSON.stringify(result))
                         this._PairingApis()
                     })
                 } else {
-                    console.log("SplashBluetoothScreen init status not deactivated")
+                    this.LOG("SplashBluetoothScreen init status not deactivated")
                     this._PairingApis()
                 }
+                this.voiceRcuPluginUsed = false;
             })
         })
     }
 
     _active() {
-        this.initTimer()
+        this._startScreenFlow();
+    }
+
+    _handleBack() {
+        // Block back navigation during splash setup to prevent black screen.
+        return true;
     }
 
     pageTransition() {
@@ -287,13 +406,51 @@ export default class BluetoothScreen extends Lightning.Component {
         }, 1000)
     }
 
-    _inactive() {
+    async _inactive() {
+        this.screenFlowStarted = false;
         if (this.timeInterval) {
             Registry.clearInterval(this.timeInterval)
+            this.timeInterval = null;
         }
         if (this.RCTimeout) {
             Registry.clearTimeout(this.RCTimeout)
+            this.RCTimeout = null;
         }
+        if (this.scanTrigger) {
+            Registry.clearTimeout(this.scanTrigger)
+            this.scanTrigger = null;
+        }
+        if (this.navigateTimeout) {
+            Registry.clearTimeout(this.navigateTimeout)
+            this.navigateTimeout = null;
+        }
+        // Dispose Thunder event listeners to prevent background pairing
+        if (this.rcStatusListener) {
+            this.rcStatusListener.dispose();
+            this.rcStatusListener = null;
+        }
+        if (this.bluetoothDiscoveryListener) {
+            this.bluetoothDiscoveryListener.dispose();
+            this.bluetoothDiscoveryListener = null;
+        }
+        // Reset initialization flag so pairing can be re-setup if user returns to this page
+        this.pairingInitialized = false;
+        const stopOps = [];
+        if (this.voiceRcuPluginUsed === true || this.voiceRcuPluginUsed === null) {
+            stopOps.push(RCApi.get().stopPairing());
+        }
+        if (this.voiceRcuPluginUsed === false || this.voiceRcuPluginUsed === null) {
+            stopOps.push(bluetoothApi.stopScan());
+        }
+        const stopResults = await Promise.allSettled(stopOps);
+        stopResults.forEach((result, index) => {
+            if (result.status === 'rejected') {
+                const op = (this.voiceRcuPluginUsed === false) ? 'stopScan' :
+                    (this.voiceRcuPluginUsed === true) ? 'stopPairing' :
+                        (index === 0 ? 'stopPairing' : 'stopScan');
+                this.ERR(`SplashBluetoothScreen ${op} error: ` + JSON.stringify(result.reason));
+            }
+        });
     }
 
     static _states() {
@@ -365,7 +522,7 @@ export default class BluetoothScreen extends Lightning.Component {
 
                 }
                 _handleEnter() {
-                    console.log('SplashBluetoothScreen states Start Pairing')
+                    this.LOG('SplashBluetoothScreen states Start Pairing')
                     GLOBALS.RCSkipStatus=true;
                     Router.navigate('splash/language')
                 }

@@ -20,10 +20,9 @@ import { Lightning, Utils, Language, Router, Storage } from '@lightningjs/sdk'
 import ThunderJS from 'ThunderJS';
 import { COLORS } from '../colors/Colors'
 import SettingsMainItem from '../items/SettingsMainItem'
-import { CONFIG } from '../Config/Config'
+import { CONFIG, GLOBALS } from '../Config/Config'
 import DTVApi from '../api/DTVApi';
 import AppApi from '../api/AppApi';
-import { Metrics } from '@firebolt-js/sdk';
 
 var thunder = ThunderJS(CONFIG.thunderConfig);
 
@@ -31,6 +30,14 @@ var thunder = ThunderJS(CONFIG.thunderConfig);
  * Class for settings screen.
  */
 export default class SettingsScreen extends Lightning.Component {
+  constructor(...args) {
+    super(...args);
+    this.INFO = console.info;
+    this.LOG = console.log;
+    this.ERR = console.error;
+    this.WARN = console.warn;
+  }
+
   _onChanged() {
     this.widgets.menu.updateTopPanelText(Language.translate('Settings'));
   }
@@ -71,8 +78,32 @@ export default class SettingsScreen extends Lightning.Component {
             src: Utils.asset('images/settings/Arrow.png'),
           },
         },
-        Bluetooth: {
+        ApplicationCatalogueLogin: {
           y: 90,
+          type: SettingsMainItem,
+          Title: {
+            x: 10,
+            y: 45,
+            mountY: 0.5,
+            text: {
+              text: Language.translate('Connect to the Application Catalog'),
+              textColor: COLORS.titleColor,
+              fontFace: CONFIG.language.font,
+              fontSize: 25,
+            }
+          },
+          Button: {
+            h: 45,
+            w: 45,
+            x: 1600,
+            mountX: 1,
+            y: 45,
+            mountY: 0.5,
+            src: Utils.asset('images/settings/Arrow.png'),
+          },
+        },
+        Bluetooth: {
+          y: 180,
           type: SettingsMainItem,
           Title: {
             x: 10,
@@ -96,7 +127,7 @@ export default class SettingsScreen extends Lightning.Component {
           },
         },
         Video: {
-          y: 180,
+          y: 270,
           type: SettingsMainItem,
           Title: {
             x: 10,
@@ -120,7 +151,7 @@ export default class SettingsScreen extends Lightning.Component {
           },
         },
         Audio: {
-          y: 270,
+          y: 360,
           type: SettingsMainItem,
           Title: {
             x: 10,
@@ -144,7 +175,7 @@ export default class SettingsScreen extends Lightning.Component {
           },
         },
         OtherSettings: {
-          y: 360,
+          y: 450,
           type: SettingsMainItem,
           Title: {
             x: 10,
@@ -169,7 +200,7 @@ export default class SettingsScreen extends Lightning.Component {
         },
 
         NFRStatus: {
-          y: 450,
+          y: 540,
           type: SettingsMainItem,
           Title: {
             x: 10,
@@ -196,7 +227,7 @@ export default class SettingsScreen extends Lightning.Component {
 
         DTVSettings: {
           alpha: 0.3,
-          y: 630,
+          y: 720,
           type: SettingsMainItem,
           Title: {
             x: 10,
@@ -221,7 +252,7 @@ export default class SettingsScreen extends Lightning.Component {
         },
 
         VoiceRemoteControl: {
-          y: 540,
+          y: 630,
           type: SettingsMainItem,
           Title: {
             x: 10,
@@ -258,17 +289,17 @@ export default class SettingsScreen extends Lightning.Component {
   _firstActive() {
 
     if (Storage.get("NFRStatus")) {
-      console.log(`Netflix : NFRStatus is found to be enabled`)
+      this.LOG("Netflix : NFRStatus is found to be enabled")
       this.tag("NFRStatus.Button").src = "static/images/settings/ToggleOnOrange.png"
     }
     else {
-      console.log(`Netflix : NFRStatus is found to be disabled`)
+      this.LOG("Netflix : NFRStatus is found to be disabled")
       this.tag("NFRStatus.Button").src = "static/images/settings/ToggleOffWhite.png"
     }
 
     this.dtvApi = new DTVApi();
     this.dtvPlugin = false; //plugin availability
-    if (Storage.get("deviceType") != "IpStb") {
+    if (GLOBALS.deviceType != "IpStb") {
       this.dtvApi.activate().then(() => {
         this.dtvPlugin = true;
         this.tag("DTVSettings").alpha = 1;
@@ -292,11 +323,30 @@ export default class SettingsScreen extends Lightning.Component {
           this.tag('NetworkConfiguration')._unfocus()
         }
         _handleDown() {
-          this._setState('Bluetooth')
+          this._setState('ApplicationCatalogueLogin')
         }
         _handleEnter() {
           if (!Router.isNavigating()) {
             Router.navigate('settings/network')
+          }
+        }
+      },
+      class ApplicationCatalogueLogin extends this {
+        $enter() {
+          this.tag('ApplicationCatalogueLogin')._focus()
+        }
+        $exit() {
+          this.tag('ApplicationCatalogueLogin')._unfocus()
+        }
+        _handleUp() {
+          this._setState('NetworkConfiguration')
+        }
+        _handleDown() {
+          this._setState('Bluetooth')
+        }
+        _handleEnter() {
+          if (!Router.isNavigating()) {
+            Router.navigate('settings/appcataloglogin')
           }
         }
       },
@@ -308,7 +358,7 @@ export default class SettingsScreen extends Lightning.Component {
           this.tag('Bluetooth')._unfocus()
         }
         _handleUp() {
-          this._setState('NetworkConfiguration')
+          this._setState('ApplicationCatalogueLogin')
         }
         _handleDown() {
           this._setState('Video')
@@ -404,11 +454,9 @@ export default class SettingsScreen extends Lightning.Component {
             thunder.call("Netflix.1", "nfrstatus", { "params": "disable" }).then(nr => {
               self.tag("NFRStatus.Button").src = "static/images/settings/ToggleOffWhite.png"
               Storage.set("NFRStatus", false)
-              console.log(`Netflix : nfr disable updation results in ${nr}`)
+              self.LOG("Netflix : nfr disable updation results in " + JSON.stringify(nr))
             }).catch(nerr => {
-              console.error(`Netflix : error while updating nfrstatus`)
-              console.error(nerr)
-              Metrics.error(Metrics.ErrorType.OTHER, 'PluginError', "Thunder Netflix.1 nfrstatus disabling error"+JSON.stringify(nerr), false, null)
+              self.ERR("Netflix : error while updating nfrstatus" + JSON.stringify(nerr))
             })
 
           }
@@ -417,11 +465,10 @@ export default class SettingsScreen extends Lightning.Component {
             thunder.call("Netflix.1", "nfrstatus", { "params": "enable" }).then(nr => {
               self.tag("NFRStatus.Button").src = "static/images/settings/ToggleOnOrange.png"
               Storage.set("NFRStatus", true)
-              console.log(`Netflix : nfr enable results in ${nr}`)
+              self.LOG("Netflix : nfr enable results in " + JSON.stringify(nr))
             }).catch(nerr => {
-              console.error(`Netflix : error while updating nfrstatus `)
-              console.error(nerr)
-              Metrics.error(Metrics.ErrorType.OTHER, 'PluginError', "Thunder Netflix.1 nfrstatus enabling error"+JSON.stringify(nerr), false, null)
+              self.ERR("Netflix : error while updating nfrstatus ")
+              self.ERR(nerr)
             })
 
           }
@@ -437,7 +484,7 @@ export default class SettingsScreen extends Lightning.Component {
           this.tag('DTVSettings')._unfocus()
         }
         _handleUp() {
-          this._setState('NFRStatus')
+          this._setState('VoiceRemoteControl')
         }
         _handleEnter() {
           if (this.dtvPlugin) {

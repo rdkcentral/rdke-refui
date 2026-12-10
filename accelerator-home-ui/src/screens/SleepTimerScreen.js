@@ -18,8 +18,19 @@
  **/
 import { Language, Lightning, Router, Storage } from '@lightningjs/sdk'
 import SettingsItem from '../items/SettingsItem'
+import InactivityHelper from '../helpers/InactivityHelper';
+import { GLOBALS } from '../Config/Config'
 
+var inactivityHelper = new InactivityHelper();
 export default class SleepTimerScreen extends Lightning.Component {
+
+    constructor(...args) {
+        super(...args);
+        this.INFO = console.info;
+        this.LOG = console.log;
+        this.ERR = console.error;
+        this.WARN = console.warn;
+    }
 
     _onChanged() {
         this.widgets.menu.updateTopPanelText(Language.translate('Settings  Other Settings  Sleep Timer'));
@@ -75,16 +86,17 @@ export default class SleepTimerScreen extends Lightning.Component {
                 w: 1920 - 300,
                 h: 90,
                 type: SettingsItem,
-                item: item.value
+                item: Language.translate(item.value)
             }
         })
         this.tag('List').getElement(index).tag('Tick').visible = true
-        this.fireAncestors('$registerInactivityMonitoringEvents').then(() => {
-            this.fireAncestors('$resetSleepTimer', timeoutInterval);
-        }).catch(err => {
-            console.error('error while registering the inactivity monitoring event' + JSON.stringify(err))
-        })
-
+        // Convert value → minutes
+        const timeOutInMinutes = inactivityHelper._convertToMinutes(timeoutInterval);
+        if (timeOutInMinutes) {
+            this.fireAncestors("$setInactivityIntervalStage", "SleepTimer", timeOutInMinutes);
+        } else {
+            this.fireAncestors("$resetInactivityStage", "SleepTimer");
+        }
         this._setState('Options')
     }
 
@@ -115,8 +127,18 @@ export default class SleepTimerScreen extends Lightning.Component {
                     });
                     this.tag('List').element.tag('Tick').visible = true
                     //this.options[this.tag('List').index].tick = true
-                    this.fireAncestors('$sleepTimerText', this.options[this.tag('List').index].value)
-                    this.fireAncestors('$resetSleepTimer', this.options[this.tag('List').index].value);
+                    let timeout = this.options[this.tag('List').index].value;
+                    Storage.set("TimeoutInterval", timeout);
+                    this.fireAncestors('$sleepTimerText', timeout)
+                    this.fireAncestors("$setInactivityIntervalStage", "SleepTimer", inactivityHelper._convertToMinutes(timeout));
+                    // Keep Energy Saver combined with Sleep Timer if it's already enabled
+                    if (GLOBALS.EnergySaverMode) {
+                        if (timeout !== 'Off') {
+                            this.fireAncestors('$setEnergySaverMode', timeout)
+                        } else {
+                            this.fireAncestors("$resetInactivityStage", "EnergySaver");
+                        }
+                    }
                 }
             }
         ]

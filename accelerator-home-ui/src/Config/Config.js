@@ -59,15 +59,16 @@ export var CONFIG = {
     port: 9998,
     versions: {
       default: 1,
-      'org.rdk.System': 2,
       ControlSettings: 2,
-      'org.rdk.UsbAccess': 2,
       'org.rdk.DisplaySettings': 2,
     }
   }
 }
 
 export const GLOBALS = {
+  _MiracastNotificationstatus:false,
+  _Wificonnectinprogress:false,
+  _deviceType:null,
   _LastvisitedRoute:null,
   _Setup:null,
   _TofocusVOD:false,
@@ -75,14 +76,64 @@ export const GLOBALS = {
   _RCSkipStatus:false,
   _defaultVoiceConfig: {},
   _voiceEnabled: undefined,
+  _IsinternetConnected:false,
   _Miracastclientdevicedetails:{mac: null,name: null,reason_code: null,state:null},
   _previousapp_onActiveSourceStatusUpdated:null,
   _previousapp_onDisplayConnectionChanged:null,
-  _constantselfClientName: window.__firebolt && window.__firebolt.endpoint !== undefined ? "FireboltMainApp-refui" : "ResidentApp",
-  get selfClientName() {
-    return this._constantselfClientName;
+  _LocalDeviceDiscoveryStatus:false,
+  _EnergySaverMode:false,
+  _selfclientAppName: 'com.rdkcentral.refui',
+  _selfClientId: null,
+  _maintenanceIsCriticalMaintenance: false,
+  _maintenanceIsRebootPending: false,
+  _lastFirmwareUpdateState: null,
+  _skipFirmwareUpdateRetry: false,
+
+  set maintenanceIsCriticalMaintenance(value) {
+    this._maintenanceIsCriticalMaintenance = value;
   },
-  _currentTopMostApp: localStorage.getItem('topmostApp') || (window.__firebolt && window.__firebolt.endpoint !== undefined ? "FireboltMainApp-refui" : "ResidentApp"),
+  get maintenanceIsCriticalMaintenance() {
+    return this._maintenanceIsCriticalMaintenance;
+  },
+  set maintenanceIsRebootPending(value) {
+    this._maintenanceIsRebootPending = value;
+  },
+  get maintenanceIsRebootPending() {
+    return this._maintenanceIsRebootPending;
+  },
+  set lastFirmwareUpdateState(value) {
+    this._lastFirmwareUpdateState = value;
+  },
+  get lastFirmwareUpdateState() {
+    return this._lastFirmwareUpdateState;
+  },
+  set skipFirmwareUpdateRetry(value) {
+    this._skipFirmwareUpdateRetry = value;
+  },
+  get skipFirmwareUpdateRetry() {
+    return this._skipFirmwareUpdateRetry;
+  },
+  set selfclientAppName(name)
+  {
+    this._selfclientAppName = name
+  },
+  get selfclientAppName()
+  {
+    return this._selfclientAppName
+  },
+  get selfClientName() {
+    return this._selfclientAppName;
+  },
+  set selfClientName(value) {
+    this._selfclientAppName = value;
+  },
+  get selfClientId() {
+    return this._selfClientId;
+  },
+  set selfClientId(value) {
+    this._selfClientId = value;
+  },
+  _currentTopMostApp: localStorage.getItem('topmostApp') || 'com.rdkcentral.refui',
   get topmostApp() {
     return this._currentTopMostApp;
   },
@@ -130,6 +181,14 @@ export const GLOBALS = {
   {
     return this._RCSkipStatus
   },
+  set IsConnectedToInternet(status)
+  {
+    this._IsinternetConnected =status
+  },
+  get IsConnectedToInternet()
+  {
+    return this._IsinternetConnected
+  },
   set TofocusVOD(status)
   {
     this._TofocusVOD = status
@@ -146,6 +205,14 @@ export const GLOBALS = {
   {
     return this._LastvisitedRoute
   },
+  set Wificonnectinprogress(state)
+  {
+    this._Wificonnectinprogress = state
+  },
+  get Wificonnectinprogress()
+  {
+    return this._Wificonnectinprogress
+  },
   set Setup(status)
   {
     this._Setup = status
@@ -154,4 +221,43 @@ export const GLOBALS = {
   {
     return this._Setup
   },
+  set deviceType(type) {
+	this._deviceType = type;
+  },
+  get deviceType() {
+	return this._deviceType;
+  },
+  set MiracastNotificationstatus(status)
+  {
+    this._MiracastNotificationstatus = status
+  },
+  get MiracastNotificationstatus()
+  {
+    return this._MiracastNotificationstatus
+  },
+  set LocalDeviceDiscoveryStatus(status)
+  {
+    this._LocalDeviceDiscoveryStatus = status
+  },
+  get LocalDeviceDiscoveryStatus()
+  {
+    return this._LocalDeviceDiscoveryStatus
+  },
+  set EnergySaverMode(status)
+  {
+    this._EnergySaverMode = status
+  },
+  get EnergySaverMode()
+  {
+    return this._EnergySaverMode
+  },
+  _refreshMyApps: false,
+  set refreshMyApps(status)
+  {
+    this._refreshMyApps = status
+  },
+  get refreshMyApps()
+  {
+    return this._refreshMyApps
+  }
 }

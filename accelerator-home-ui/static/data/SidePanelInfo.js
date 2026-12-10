@@ -24,16 +24,12 @@ export var sidePanelInfo = [
     title: 'Apps',
     url: '/images/sidePanel/menu.png',
   },
+  // {
+  //   title: 'EPG',
+  //   url: '/images/sidePanel/metro.png',
+  // },
   {
-    title: 'Metro Apps',
-    url: '/images/sidePanel/metro.png',
-  },
-  {
-    title: 'TV Shows',
-    url: '/images/sidePanel/video.png',
-  },
-  {
-    title: 'Settings',
+    title: 'AppInfo',
     url: '/images/sidePanel/settings.png',
   },
 ]

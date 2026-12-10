@@ -3,10 +3,17 @@ import ListItem from "../items/ListItem";
 import { List } from '@lightningjs/ui'
 import HomeApi from "../api/HomeApi";
 import AppApi from "../api/AppApi";
-import RDKShellApis from "../api/RDKShellApis.js";
 import { GLOBALS } from "../Config/Config.js";
+import AppManager from "../api/AppManagerApi.js";
 
 export default class AppCarousel extends Lightning.Component {
+  constructor(...args) {
+    super(...args);
+    this.INFO = console.info;
+    this.LOG = console.log;
+    this.ERR = console.error;
+    this.WARN = console.warn;
+  }
 
   static _template() {
     return {
@@ -63,12 +70,12 @@ export default class AppCarousel extends Lightning.Component {
   }
   async _focus() {
     let self = this
-    console.log("self.homeApi.getAppListInfo()", self.homeApi.getAppListInfo());
+    this.LOG("self.homeApi.getAppListInfo() " + JSON.stringify(self.homeApi.getAppListInfo()));
     self.metroApps = self.homeApi.getOnlineMetroApps()
     self.premiumApps = self.homeApi.getAppListInfo()
     self.showcaseApps = self.homeApi.getShowCaseApps()
     let order = Storage.get("appCarouselOrder")
-    console.log("order", order)
+    this.LOG("order " + JSON.stringify(order))
     let apps = []
     if (order) {
       let storedApps = order.split(",")
@@ -90,7 +97,7 @@ export default class AppCarousel extends Lightning.Component {
           self.metroApps[index] = -1
         }
       })
-      console.log("APPS ARRAY: ", apps)
+      this.LOG("APPS ARRAY: " + JSON.stringify(apps))
       self.premiumApps.map(papp => {
         if (papp !== -1 && papp.uri != "USB") {
           apps.push(papp)
@@ -144,16 +151,19 @@ export default class AppCarousel extends Lightning.Component {
     })
   }
   _unfocus() {
-    console.log("unfocus")
+    this.LOG("unfocus")
     this.close();
   }
 
   _handleBack() {
-    let self = this;
     if (GLOBALS.topmostApp !== GLOBALS.selfClientName) { // if a non-resident app is on focus
-      RDKShellApis.moveToFront(GLOBALS.topmostApp)
-      RDKShellApis.setFocus(GLOBALS.topmostApp)
-      RDKShellApis.setVisibility(GLOBALS.topmostApp, true)
+        AppManager.get().closeApp(GLOBALS.topmostApp).then(() => {
+            AppManager.get().launchApp(GLOBALS.selfClientName).catch(err => {
+                this.ERR("Error while launching This app: " + JSON.stringify(err));
+            });
+        }).catch(err => {
+            this.ERR("Error while closing app: " + JSON.stringify(err));
+        });
     }
     Router.focusPage();
   }
@@ -171,22 +181,14 @@ export default class AppCarousel extends Lightning.Component {
         }
 
         _handleLeft() {
-          console.log("H left")
+          this.LOG("H left")
         }
         async _handleEnter() {
           let applicationType = this.tag('AppList').items[this.tag('AppList').index].data.applicationType;
           let uri = this.tag('AppList').items[this.tag('AppList').index].data.uri;
           let appIdentifier = this.tag('AppList').items[this.tag('AppList').index].data.appIdentifier;
-          let params = {
-            url: uri,
-            launchLocation: "mainView",
-            appIdentifier: appIdentifier
-          }
-          this.appApi.launchApp(applicationType, params).then(() => {
-            Router.focusPage();
-          }).catch(err => {
-            console.log("ApplaunchError: ", err)
-          });
+          // FIXME: Implement app launch logic from carousel here.
+          this.WARN("App launch from carousel not implemented.");
         }
       },
     ]

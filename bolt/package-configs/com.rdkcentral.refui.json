@@ -1,0 +1,47 @@
+{
+  "id": "com.rdkcentral.refui",
+  "version": "6.0.57",
+  "versionName": "6.0.57",
+  "name": "RDK Ref UI Home Screen",
+  "packageType": "application",
+  "entryPoint": "--lightning file:///usr/share/refui/index.html",
+  "dependencies": {
+    "com.rdkcentral.wpe": "~0.6.0"
+  },
+  "permissions": [
+    "urn:rdk:permission:home-app",
+    "urn:rdk:permission:internet",
+    "urn:rdk:permission:firebolt",
+    "urn:rdk:permission:thunder",
+    "urn:rdk:permission:rialto",
+    "urn:rdk:permission:game-controller",
+    "urn:rdk:permission:display-overlay",
+    "urn:rdk:permission:compositor"
+  ],
+  "configuration": {
+    "urn:rdk:config:network": [
+      {
+        "name": "com.rdkcentral.nativeplayer",
+        "port": 10101,
+        "protocol": "tcp",
+        "type": "imported"
+      },
+      {
+        "name": "wpe-inspector",
+        "port": 12345,
+        "protocol": "tcp",
+        "type": "public"
+      }
+    ],
+    "urn:rdk:config:overrides": {
+      "application": {
+        "options": {
+          "disableWebSecurity": true
+        },
+        "envs": {
+          "WEBKIT_INSPECTOR_HTTP_SERVER": "0.0.0.0:12345"
+        }
+      }
+    }
+  }
+}

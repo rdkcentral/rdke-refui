@@ -17,18 +17,26 @@
  * limitations under the License.
  **/
 import { Language, Lightning, Router, Registry} from "@lightningjs/sdk";
-import { CONFIG } from '../Config/Config'
+import { CONFIG, GLOBALS } from '../Config/Config'
 import Miracast from "../api/Miracast";
+import keyMap from "../Config/Keymap";
 
 var devicename = ''
 var devicemac = ''
 var miracast = new Miracast()
 
 export default class MiracastNotification extends Lightning.Component {
+    constructor(...args) {
+        super(...args);
+        this.INFO = console.info;
+        this.LOG = console.log;
+        this.ERR = console.error;
+        this.WARN = console.warn;
+    }
     
     notify(args) {
         if (!args || !args.mac || !args.name) {
-            console.warn("Invalid arguments passed to notify");
+            this.WARN("Invalid arguments passed to notify");
             return;
         }
         devicename = args.name;
@@ -37,12 +45,15 @@ export default class MiracastNotification extends Lightning.Component {
     }
 
     set params(args){
-        console.log(args)
+        this.LOG("params: " + JSON.stringify(args))
         this.notify(args)
-
     }
     pageTransition() {
         return 'left'
+    }
+    _captureKey({keyCode}) {
+      const allowed = [keyMap.ArrowLeft, keyMap.ArrowRight, keyMap.Enter,keyMap.Backspace];
+      return !allowed.includes(keyCode);
     }
 
     static _template() {
@@ -136,7 +147,7 @@ export default class MiracastNotification extends Lightning.Component {
       this.tag('Timer').text.text =""
       this.timeout=30
       this.initTimer()
-      console.info('MiracastNotification initialized');
+      this.INFO('MiracastNotification initialized');
       this._setState("Accept");
     }
     _inactive() {
@@ -158,14 +169,18 @@ export default class MiracastNotification extends Lightning.Component {
   }
     _focus() {
       this.alpha=1
-        console.log('MiracastNotification focused');
+      this.LOG('MiracastNotification focused');
+      GLOBALS.MiracastNotificationstatus = true
     }
     _unfocus() {
         this.alpha = 0
         this.tag('MiracastNotification.Message').text.text = `${Language.translate("NAME: Default Name") }\n${Language.translate( "MAC:Default MAC")}`
+        GLOBALS.MiracastNotificationstatus = false
     }
     _handleBack() {
-        Router.focusPage()
+      miracast.acceptClientConnection("Reject").then(res=>{
+          if(res.success){Router.focusPage()} 
+        })
     }
     
     static _states() {

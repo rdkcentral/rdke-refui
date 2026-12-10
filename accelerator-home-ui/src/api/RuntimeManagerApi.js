@@ -2,7 +2,7 @@
  * If not stated otherwise in this file or this component's LICENSE
  * file the following copyright and licenses apply:
  *
- * Copyright 2020 RDK Management
+ * Copyright 2025 RDK Management
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -16,8 +16,18 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  **/
-export const CONSTANTS = {
-    LOCK_TIME : 20000,
-    MAX_FAILURES : 3,
-    PINS : { purchase: "1111"},
+import ThunderJS from 'ThunderJS';
+import { CONFIG } from '../Config/Config'
+
+class RuntimeManager {
+  constructor() {
+    this.thunder = ThunderJS(CONFIG.thunderConfig);
+    this.callsign = 'org.rdk.RuntimeManager';
+    this.INFO = console.info;
+    this.LOG = console.log;
+    this.ERR = console.error;
+  }
 }
+
+const runtimeManager = new RuntimeManager();
+export default runtimeManager;

@@ -1,7 +1,7 @@
 import { Lightning, Utils, Language, Storage } from "@lightningjs/sdk";
 import { CONFIG } from "../Config/Config";
 import { ProgressBar } from '@lightningjs/ui-components'
-import { startDACApp, fetchAppIcon, fetchLocalAppIcon } from '../api/DACApi'
+import { startDACApp } from '../api/DACApi'
 
 export default class AppStoreItem extends Lightning.Component {
     static _template() {
@@ -71,7 +71,9 @@ export default class AppStoreItem extends Lightning.Component {
                 src: data.icon,
             });
         }
-        this.tag('Text').text.text = data.installed[0].appName
+        if (data.installed && data.installed.length > 0 && data.installed[0].appName) {
+            this.tag('Text').text.text = data.installed[0].appName;
+        }
     }
 
     static get width() {
@@ -89,20 +91,6 @@ export default class AppStoreItem extends Lightning.Component {
         this._app.isInstalling = false
         this._app.isUnInstalling = false
         this._buttonIndex = 0;
-        if (Storage.get("CloudAppStore")) {
-            let icon = await fetchAppIcon(this.data.id, this.data.installed[0].version)
-            this.tag('Image').patch({
-                src: icon,
-            });
-        }
-        else {
-            let icon = await fetchLocalAppIcon(this.data.id)
-            if (icon !== undefined) {
-                this.tag('Image').patch({
-                    src: Utils.asset(icon),
-                });
-            }
-        }
     }
 
     _focus() {
@@ -118,11 +106,13 @@ export default class AppStoreItem extends Lightning.Component {
         this.tag("Text").alpha = 0
     }
     async _handleEnter() {
-        this._app.url = this.data.installed[0].url
-        this._app.id = this.data.id
-        this._app.name = this.data.installed[0].appName
-        this._app.version = this.data.installed[0].version
-        this._app.type = this.data.type
-        this._app.isRunning = await startDACApp(this._app);
+        if (this.data.installed && this.data.installed.length > 0) {
+            this._app.url = this.data.installed[0].url
+            this._app.id = this.data.id
+            this._app.name = this.data.installed[0].appName
+            this._app.version = this.data.installed[0].version
+            this._app.type = this.data.type
+            this._app.isRunning = await startDACApp(this._app);
+        }
     }
 }

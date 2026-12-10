@@ -17,13 +17,12 @@
  * limitations under the License.
  **/
 import AppApi from '../../api/AppApi'
-import AlexaApi from '../../api/AlexaApi'
-import { Lightning, Utils, Storage, Language, Router } from '@lightningjs/sdk'
+import { Lightning, Utils, Language, Router } from '@lightningjs/sdk'
 import SettingsMainItem from '../../items/SettingsMainItem'
 import { COLORS } from '../../colors/Colors'
 import { CONFIG,GLOBALS } from '../../Config/Config'
 import XcastApi from '../../api/XcastApi'
-import UsbApi from '../../api/UsbApi'
+import Warehouse from '../../api/WarehouseApis'
 
 /**
  * Class for Privacy Screen.
@@ -33,6 +32,14 @@ const xcastApi = new XcastApi()
 let cookieToggle = false
 
 export default class PrivacyScreen extends Lightning.Component {
+    constructor(...args) {
+        super(...args);
+        this.INFO = console.info;
+        this.LOG = console.log;
+        this.ERR = console.error;
+        this.WARN = console.warn;
+    }
+
     _onChanged() {
         this.widgets.menu.updateTopPanelText(Language.translate('Settings  Other Settings  Privacy'));
     }
@@ -74,32 +81,8 @@ export default class PrivacyScreen extends Lightning.Component {
                         src: Utils.asset('images/settings/ToggleOffWhite.png'),
                     },
                 },
-                UsbMediaDevices: {
-                    y: 90,
-                    type: SettingsMainItem,
-                    Title: {
-                        x: 10,
-                        y: 45,
-                        mountY: 0.5,
-                        text: {
-                            text: Language.translate('USB Media Devices'),
-                            textColor: COLORS.titleColor,
-                            fontFace: CONFIG.language.font,
-                            fontSize: 25,
-                        }
-                    },
-                    Button: {
-                        h: 45,
-                        w: 67,
-                        x: 1600,
-                        mountX: 1,
-                        y: 45,
-                        mountY: 0.5,
-                        src: Utils.asset('images/settings/ToggleOffWhite.png'),
-                    },
-                },
                 AudioInput: {
-                    y: 180,
+                    y: 90,
                     type: SettingsMainItem,
                     Title: {
                         x: 10,
@@ -123,7 +106,7 @@ export default class PrivacyScreen extends Lightning.Component {
                     },
                 },
                 ClearCookies: {
-                    y: 270,
+                    y: 180,
                     type: SettingsMainItem,
                     Title: {
                         x: 10,
@@ -147,7 +130,7 @@ export default class PrivacyScreen extends Lightning.Component {
                     },
                 },
                 PrivacyPolicy: {
-                    y: 360,
+                    y: 270,
                     type: SettingsMainItem,
                     Title: {
                         x: 10,
@@ -179,30 +162,18 @@ export default class PrivacyScreen extends Lightning.Component {
     _firstEnable() {
         this._setState('LocalDeviceDiscovery')
         this.checkLocalDeviceStatus()
-        this.USBApi = new UsbApi()
         this.AppApi = new AppApi()
+        this.Warehouse= new Warehouse()
     }
 
     _focus() {
         this._setState(this.state)
         this.checkLocalDeviceStatus()
-        this.checkUSBDeviceStatus()
     }
 
     _handleBack() {
         if(!Router.isNavigating()){
             Router.navigate('settings/other')
-        }
-    }
-
-    checkUSBDeviceStatus() {
-        if (!Storage.get('UsbMedia')) {
-            this.tag('UsbMediaDevices.Button').src = Utils.asset('images/settings/ToggleOnOrange.png')
-            Storage.set('UsbMedia', 'ON')
-        } else if (Storage.get('UsbMedia') === 'ON') {
-            this.tag('UsbMediaDevices.Button').src = Utils.asset('images/settings/ToggleOnOrange.png')
-        } else if (Storage.get('UsbMedia') === 'OFF') {
-            this.tag('UsbMediaDevices.Button').src = Utils.asset('images/settings/ToggleOffWhite.png')
         }
     }
 
@@ -219,25 +190,29 @@ export default class PrivacyScreen extends Lightning.Component {
     }
 
     toggleLocalDeviceDiscovery() {
-        xcastApi.getEnabled().then(res => {
-            if (!res.enabled) {
-                xcastApi.activate().then(res => {
-                    if (res) {
-                        this.tag('LocalDeviceDiscovery.Button').src = Utils.asset('images/settings/ToggleOnOrange.png')
-                    }
-                })
-            }
-            else {
-                xcastApi.deactivate().then(res => {
-                    if (res) {
+        if (GLOBALS.LocalDeviceDiscoveryStatus) {
+             xcastApi.getEnabled().then(res => {
+                if (res.enabled) {
+                     xcastApi.setEnabled(false).then(res => {
                         this.tag('LocalDeviceDiscovery.Button').src = Utils.asset('images/settings/ToggleOffWhite.png')
-                    }
-                })
-            }
-        }).catch(err => {
-            console.log('Service not active')
-            this.tag('LocalDeviceDiscovery.Button').src = Utils.asset('images/settings/ToggleOffWhite.png')
-        })
+                        GLOBALS.LocalDeviceDiscoveryStatus = false;
+                    })
+                }
+            }).catch(err => {
+                this.LOG('Error while fetching Xcast Enable status')
+                this.tag('LocalDeviceDiscovery.Button').src = Utils.asset('images/settings/ToggleOffWhite.png')
+            })
+        } else {
+            xcastApi.setEnabled(true).then(res => {
+                if (res) {
+                    GLOBALS.LocalDeviceDiscoveryStatus = true;
+                    this.tag('LocalDeviceDiscovery.Button').src = Utils.asset('images/settings/ToggleOnOrange.png')
+                }
+            }).catch(err => {
+                this.LOG('Service not active')
+                this.tag('LocalDeviceDiscovery.Button').src = Utils.asset('images/settings/ToggleOffWhite.png')
+            })
+        }
     }
 
     static _states() {
@@ -253,45 +228,10 @@ export default class PrivacyScreen extends Lightning.Component {
                     // this._setState('PrivacyPolicy')
                 }
                 _handleDown() {
-                    this._setState('UsbMediaDevices')
-                }
-                _handleEnter() {
-                    this.toggleLocalDeviceDiscovery()
-                }
-            },
-            class UsbMediaDevices extends this {
-                $enter() {
-                    this.tag('UsbMediaDevices')._focus()
-                }
-                $exit() {
-                    this.tag('UsbMediaDevices')._unfocus()
-                }
-                _handleUp() {
-                    this._setState('LocalDeviceDiscovery')
-                }
-                _handleDown() {
                     this._setState('AudioInput')
                 }
                 _handleEnter() {
-                    let _UsbMedia = Storage.get('UsbMedia')
-                    if (_UsbMedia === 'ON') {
-                        this.fireAncestors('$deRegisterUsbMount')
-                        this.USBApi.deactivate().then((res) => {
-                            Storage.set('UsbMedia', 'OFF')
-                            this.tag('UsbMediaDevices.Button').src = Utils.asset('images/settings/ToggleOffWhite.png')
-                            this.widgets.menu.refreshMainView()
-                        }).catch(err => {
-                            console.error(`error while disabling the usb plugin = ${err}`)
-                            this.fireAncestors('$registerUsbMount')
-                        })
-                    } else if (_UsbMedia === 'OFF') {
-                        this.USBApi.activate().then(res => {
-                            Storage.set('UsbMedia', 'ON')
-                            this.tag('UsbMediaDevices.Button').src = Utils.asset('images/settings/ToggleOnOrange.png')
-                            this.fireAncestors('$registerUsbMount')
-                            this.widgets.menu.refreshMainView()
-                        })
-                    }
+                    this.toggleLocalDeviceDiscovery()
                 }
             },
             class AudioInput extends this {
@@ -302,7 +242,7 @@ export default class PrivacyScreen extends Lightning.Component {
                     this.tag('AudioInput')._unfocus()
                 }
                 _handleUp() {
-                    this._setState('UsbMediaDevices')
+                    this._setState('LocalDeviceDiscovery')
                 }
                 _handleDown() {
                     this._setState('ClearCookies')
@@ -336,41 +276,32 @@ export default class PrivacyScreen extends Lightning.Component {
                         this.tag('ClearCookies.Button').src = Utils.asset('images/settings/ToggleOffWhite.png')
                         this.tag('ClearCookies.Title').text = Language.translate('Clear Cookies and App Data')
                     }
-                    this.AppApi.clearCache()
-                        .then(() => {
-                            //location.reload(true)
-                    })
 
-                    setTimeout(() => {
-                        if(GLOBALS.AlexaAvsstatus){
-                        AlexaApi.get().resetAVSCredentials().then((result) => {
-                            console.log("Triggering AVS credential reset." ,result)
-                            if (result.success) {
-                                AlexaApi.get().setAlexaAuthStatus("AlexaAuthPending");
+                    setTimeout(async () => {
+                            try {
+                                await this.Warehouse.activate()
+                                await this.Warehouse.lightReset()
+                            } catch (err) {
+                                this.ERR("FactoryReset: warehouse plugin activation failed; feature may not work." + JSON.stringify(err));
+                            }
+                            this.AppApi.clearCache()
+                            .then(() =>{
                                 this.tag('ClearCookies.Title').text = Language.translate('Clear Cookies and App Data') + " - " + Language.translate('Finished')
                                 setTimeout(() => {
                                     this.tag('ClearCookies.Title').text = Language.translate('Clear Cookies and App Data')
                                     this.tag('ClearCookies.Button').src = Utils.asset('images/settings/ToggleOffWhite.png')
                                     cookieToggle = !cookieToggle
                                 }, 2000)
-                            } else {
-                                //UNSUCCESSFULL API CALL
-                                this.tag('ClearCookies.Title').text = Language.translate('Clear Cookies and App Data')+ " - " + Language.translate("Error!")
+                            })
+                            .catch((err) => {
+                                this.ERR("Error clearing cache: " + JSON.stringify(err));
+                                this.tag('ClearCookies.Title').text = Language.translate('Clear Cookies and App Data') + " - " + Language.translate("Error!")
                                 setTimeout(() => {
                                     this.tag('ClearCookies.Title').text = Language.translate('Clear Cookies and App Data')
                                     this.tag('ClearCookies.Button').src = Utils.asset('images/settings/ToggleOffWhite.png')
                                     cookieToggle = !cookieToggle
                                 }, 2000)
-                            }
-                        })}
-                        else{
-                            this.tag('ClearCookies.Title').text = Language.translate('Clear Cookies and App Data') + " - " + Language.translate('Finished')
-                            setTimeout(() => {
-                                this.tag('ClearCookies.Title').text = Language.translate('Clear Cookies and App Data')
-                                this.tag('ClearCookies.Button').src = Utils.asset('images/settings/ToggleOffWhite.png')
-                                cookieToggle = !cookieToggle
-                            }, 2000)
-                        }
+                            })
                     }, 2000)
                 }
             },

@@ -28,6 +28,13 @@ var timeout
  * Class to render the UI controls for the video player.
  */
 export default class LightningPlayerControls extends Lightning.Component {
+  constructor(...args) {
+    super(...args);
+    this.INFO = console.info;
+    this.LOG = console.log;
+    this.ERR = console.error;
+    this.WARN = console.warn;
+  }
   /**
    * Function to create components for the player controls.
    */
@@ -77,6 +84,20 @@ export default class LightningPlayerControls extends Lightning.Component {
           fontFace: CONFIG.language.font,
           fontSize: 25,
           textColor: 0xffFFFFFF
+        }
+      },
+      Attribution: {
+        x: 90,
+		y: 210,
+        alpha: 0,
+        text: {
+          text: '',
+          fontFace: CONFIG.language.font,
+          fontSize: 22,
+          textColor: 0xffCCCCCC,
+          wordWrap: true,
+          wordWrapWidth: 1740,
+          maxLines: 1,
         }
       },
       Buttons: {
@@ -138,8 +159,16 @@ export default class LightningPlayerControls extends Lightning.Component {
    * Function to set the duration of the video.
    * @param {String} duration video duration to be set.
    */
+  set attribution(text) {
+    if (text) {
+      this.tag('Attribution').patch({ alpha: 1, text: { text } });
+    } else {
+      this.tag('Attribution').patch({ alpha: 0, text: { text: '' } });
+    }
+  }
+
    set duration(duration) {
-    console.log(`duration was set = ${duration}`);
+    this.LOG("duration was set = " + JSON.stringify(duration));
     this.videoDuration = duration
     this.tag('Duration').text.text = this.SecondsTohhmmss(duration)
   }

@@ -1,11 +1,17 @@
 import { Lightning, Language, Router, Utils } from "@lightningjs/sdk";
 import AppApi from "../../api/AppApi";
-import AlexaApi from "../../api/AlexaApi";
-import { CONFIG, GLOBALS } from "../../Config/Config";
+import { CONFIG } from "../../Config/Config";
 import TimeZoneItem from "../../items/TimeZoneItem";
-import FireBoltApi from "../../api/firebolt/FireBoltApi";
 
 export default class TimeZone extends Lightning.Component {
+
+    constructor(...args) {
+        super(...args);
+        this.INFO = console.info;
+        this.LOG = console.log;
+        this.ERR = console.error;
+        this.WARN = console.warn;
+    }
 
     _onChanged() {
         this.widgets.menu.updateTopPanelText(Language.translate('Settings  Other Settings  Advanced Settings  Device  Time'));
@@ -51,7 +57,7 @@ export default class TimeZone extends Lightning.Component {
                     mountX: 0.5,
                     MSG: {
                         text: {
-                            text: Language.translate('Not supported'),
+                            text: Language.translate('Not Supported'),
                             fontFace: CONFIG.language.font,
                             fontSize: 40,
                             textColor: 0xffffffff
@@ -81,27 +87,21 @@ export default class TimeZone extends Lightning.Component {
         this.appApi = new AppApi()
         this.resp = await this.appApi.fetchTimeZone()
         let data = []
-        if ("ResidentApp" === GLOBALS.selfClientName) {
-            this.zone = await this.appApi.getZone()
-        }else {
-            this.zone = await FireBoltApi.get().localization.getTimeZone()
-        }
+        this.zone = await this.appApi.getZone()
+
         try {
-            console.log(this.resp, this.zone)
+            this.LOG(JSON.stringify(this.resp) + " " + JSON.stringify(this.zone))
             delete this.resp.Etc
             for (const i in this.resp) {
                 if (typeof this.resp[i] === 'object') {
                     data.push([i, this.resp[i], this.zone !== undefined ? this.zone.split('/')[0] === i : false])
                 }
             }
-            if (AlexaApi.get().checkAlexaAuthStatus() === "AlexaHandleError" && this.zone.length) {
-                AlexaApi.get().updateDeviceTimeZoneInAlexa(this.zone)
-            }
         } catch (error) {
-            console.log('no api present', error)
+            this.ERR('no api present' + JSON.stringify(error))
         }
 
-        console.log(data)
+        this.LOG("data: " + JSON.stringify(data))
         if (data.length > 1) {
             this.tag('List').h = data.length * 90
             this.tag('List').items = data.map((item, idx) => {

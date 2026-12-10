@@ -17,18 +17,21 @@
  * limitations under the License.
  **/
 
-import { Lightning, Router, Language, Storage } from '@lightningjs/sdk'
-import { CONFIG, GLOBALS } from '../../Config/Config'
+import { Lightning, Router, Language } from '@lightningjs/sdk'
+import { CONFIG } from '../../Config/Config'
 import LanguageItem from '../../items/LanguageItem'
 import { availableLanguages, availableLanguageCodes } from '../../Config/Config'
-import AppApi from '../../api/AppApi'
-import RDKShellApis from '../../api/RDKShellApis'
-import FireBoltApi from '../../api/firebolt/FireBoltApi'
-
-const appApi = new AppApi()
-const loader = 'Loader'
+import UserSettingsApi from '../../api/UserSettingsApi'
 
 export default class LanguageScreen extends Lightning.Component {
+  constructor(...args) {
+    super(...args);
+    this.INFO = console.info;
+    this.LOG = console.log;
+    this.ERR = console.error;
+    this.WARN = console.warn;
+  }
+
   static _template() {
     return {
       w: 1920,
@@ -80,9 +83,9 @@ export default class LanguageScreen extends Lightning.Component {
           },
 
           Continue: {
-            x: 820, y: 250, w: 300, mountX: 0.5, h: 60, rect: true, color: 0xFFFFFFFF,
+            x: 820, y: 250, w: 400, mountX: 0.5, h: 60, rect: true, color: 0xFFFFFFFF,
             Title: {
-              x: 150,
+              x: 200,
               y: 30,
               mount: 0.5,
               text: {
@@ -114,19 +117,7 @@ export default class LanguageScreen extends Lightning.Component {
       }
     })
 
-    appApi.deactivateResidentApp(loader)
-    RDKShellApis.moveToFront(GLOBALS.selfClientName)
-    RDKShellApis.setFocus(GLOBALS.selfClientName).then(result => {
-      console.log('LanguageScreen: ResidentApp moveToFront Success');
-      RDKShellApis.getVisibility(GLOBALS.selfClientName).then(visible => {
-        if (!visible) RDKShellApis.setVisibility(GLOBALS.selfClientName, true);
-      })
-    }).catch(err => {
-      console.log('LanguageScreen: Error', err);
-      Metrics.error(Metrics.ErrorType.OTHER, "AppLangugaeError", 'Thunder RDKShell setFocus Error' + JSON.stringify(err), false, null)
-    });
   }
-
 
   pageTransition() {
     return 'left'
@@ -141,11 +132,7 @@ export default class LanguageScreen extends Lightning.Component {
   }
 
   updateUILanguage(index) {
-    if ("ResidentApp" === GLOBALS.selfClientName) {
-        appApi.setUILanguage(availableLanguageCodes[availableLanguages[index]])
-    } else {
-        FireBoltApi.get().localization.setlanguage(availableLanguages[index]).then(res => console.log("sucess language set ::::",res))
-    }
+    UserSettingsApi.setPresentationLanguage(availableLanguageCodes[availableLanguages[index]])
     localStorage.setItem('Language',availableLanguages[index])
   }
 
@@ -174,12 +161,6 @@ export default class LanguageScreen extends Lightning.Component {
             const index = this._Languages.tag('List').index
             localStorage.setItem('LanguageSelectedIndex', index)
             this.updateUILanguage(index)
-            let path = location.pathname.split('index.html')[0]
-            let url = path.slice(-1) === '/' ? "static/loaderApp/index.html" : "/static/loaderApp/index.html"
-            let notification_url = location.origin + path + url
-            console.log(notification_url)
-            appApi.launchResident(notification_url, loader).catch(err => { })
-            RDKShellApis.setVisibility(GLOBALS.selfClientName, false)
             location.reload();
           }
         }

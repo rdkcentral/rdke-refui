@@ -23,6 +23,13 @@ import VoiceApi from '../api/VoiceApi'
 const voiceApi = new VoiceApi();
 
 export default class AlexaLoginScreen extends Lightning.Component {
+    constructor(...args) {
+        super(...args);
+        this.INFO = console.info;
+        this.LOG = console.log;
+        this.ERR = console.error;
+        this.WARN = console.warn;
+    }
     static _template() {
         return {
             Wrapper:{

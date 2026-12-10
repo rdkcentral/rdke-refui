@@ -16,2344 +16,1652 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  **/
-import { Utils, Router, Storage, Settings, Language } from '@lightningjs/sdk';
+import {
+	Utils,
+	Router,
+	Storage,
+	Settings,
+	Language
+} from '@lightningjs/sdk';
 import ThunderJS from 'ThunderJS';
 import routes from './routes/routes';
 import AppApi from '../src/api/AppApi.js';
-import XcastApi from '../src/api/XcastApi';
-import { CONFIG, GLOBALS, availableLanguageCodes } from './Config/Config';
+import {
+	CONFIG,
+	GLOBALS,
+	availableLanguageCodes
+} from './Config/Config';
 import Keymap from './Config/Keymap';
 import Menu from './views/Menu'
 import Failscreen from './screens/FailScreen';
-import { keyIntercept } from './keyIntercept/keyIntercept';
+import FailAndOkScreen from './screens/FailAndOkScreen';
 import HDMIApi from './api/HDMIApi';
 import Volume from './tvOverlay/components/Volume';
 import DTVApi from './api/DTVApi';
 import TvOverlayScreen from './tvOverlay/TvOverlayScreen';
 import ChannelOverlay from './MediaPlayer/ChannelOverlay';
 import SettingsOverlay from './overlays/SettingsOverlay';
-import { AlexaLauncherKeyMap, PlaybackStateReport, VolumePayload } from './Config/AlexaConfig';
 import AppCarousel from './overlays/AppCarousel';
 import VideoScreen from './screens/Video';
 import VideoInfoChange from './overlays/VideoInfoChange/VideoInfoChange.js';
 import Failscreen1 from './screens/FailScreen';
 import CECApi from './api/CECApi';
-import { appListInfo } from "./../static/data/AppListInfo.js";
+import {
+	appListInfo
+} from "./../static/data/AppListInfo.js";
 import VoiceApi from './api/VoiceApi.js';
-import AlexaApi from './api/AlexaApi.js';
 import AAMPVideoPlayer from './MediaPlayer/AAMPVideoPlayer';
-import FireBoltApi from './api/firebolt/FireBoltApi';
-import PinChallengeProvider from './api/firebolt/provider/PinChallengeProvider';
-import AckChallengeProvider from './api/firebolt/provider/AckChallengeProvider';
-import KeyboardUIProvider from './api/firebolt/provider/KeyboardUIProvider';
-import { AcknowledgeChallenge, Keyboard, PinChallenge } from '@firebolt-js/manage-sdk'
-import PersistentStoreApi from './api/PersistentStore.js';
-import { Localization, Metrics } from '@firebolt-js/sdk';
-import RDKShellApis from './api/RDKShellApis.js';
 import Miracast from './api/Miracast.js';
 import MiracastNotification from './screens/MiracastNotification.js';
 import VoiceMicOverlay from './overlays/VoiceMicOverlay.js';
+import NetworkManager from './api/NetworkManagerAPI.js';
+import PowerManagerApi, {PowerState} from './api/PowerManagerApi.js';
+import InactivityHelper from './helpers/InactivityHelper.js';
+import AppManager from './api/AppManagerApi.js';
+import PackageManager from './api/PackageManagerApi.js';
+import RDKWindowManager from './api/RDKWindowManagerApi.js';
+import RuntimeManager from './api/RuntimeManagerApi.js';
+import AppController from './AppController.js';
+import userSettingsApi from './api/UserSettingsApi.js';
+import DIALManager from './DIALManager.js';
+var packageManager = new PackageManager();
+import SysSrvApi, { FWUpdateState, FWUpdateAvailableEnum } from './api/SystemServicesApi';
+import MaintMgrApi, { isMaintenanceActive } from './api/MaintenanceMgrApi';
+import VoiceMicOverlay from './overlays/VoiceMicOverlay.js';
 
-
-var powerState = 'ON';
-var AlexaAudioplayerActive = false;
 var thunder = ThunderJS(CONFIG.thunderConfig);
 var appApi = new AppApi();
 var dtvApi = new DTVApi();
 var cecApi = new CECApi();
-var xcastApi = new XcastApi();
 var voiceApi = new VoiceApi();
 var miracast = new Miracast();
+var inactivityHelper = new InactivityHelper();
+const SLEEP_STATE = 'SLEEPING';
+var packageManager = new PackageManager();
 
 export default class App extends Router.App {
+	constructor(...args) {
+		super(...args);
+		this.INFO = console.info;
+		this.LOG = console.log;
+		this.ERR = console.error;
+		this.WARN = console.warn;
+	}
 
-  _handleAppClose() {
-    this.application.closeApp();
-  }
-  static getFonts() {
-    return [{ family: 'Play', url: Utils.asset('fonts/Play/Play-Regular.ttf') }];
-  }
+	_handleAppClose() {
+		this.application.closeApp();
+	}
 
+	/**
+	 * Abstraction for individual plugin activation with consistent logging and error handling
+	 * @param {string} pluginName - Plugin callsign name
+	 * @param {string} displayName - Human readable name for logging
+	 * @param {Function} activator - Function that returns promise to activate the plugin
+	 * @param {Function} [onActivated] - Optional callback to run after successful activation
+	 */
+	_activatePlugin(pluginName, displayName, activator, onActivated) {
+		appApi.getPluginStatus(pluginName).then(result => {
+			if (result[0].state === "activated") {
+				this.LOG(`${displayName} plugin is already activated`);
+				if (onActivated) {
+					onActivated();
+				}
+			} else {
+				this.LOG(`Activating ${displayName} plugin...`);
+				activator().then(() => {
+					this.LOG(`${displayName} plugin activated successfully`);
+					if (onActivated) {
+						onActivated();
+					}
+				}).catch(err => {
+					this.ERR(`Error activating ${displayName} plugin: ${JSON.stringify(err)}`);
+				});
+			}
+		}).catch(err => {
+			this.ERR(`Error checking ${displayName} plugin status: ${JSON.stringify(err)}`);
+		});
+	}
 
-  _setup() {
-    console.log("accelerator-home-ui version: " + Settings.get("platform", "version"));
-    console.log("UI setup selfClientName:" + GLOBALS.selfClientName + ", current topmostApp:", GLOBALS.topmostApp);
-    Storage.set("ResolutionChangeInProgress", false);
-    Router.startRouter(routes, this);
-    document.onkeydown = e => {
-      if (e.keyCode == Keymap.Backspace) {
-        e.preventDefault();
-      }
-    };
+	static getFonts() {
+		return [{
+			family: 'Play',
+			url: Utils.asset('fonts/Play/Play-Regular.ttf')
+		}];
+	}
 
-    function updateAddress() {
-      if (window.navigator.onLine) {
-        console.log(`is online`);
-      }
-      else {
-        Storage.set("ipAddress", null);
-        console.log(`is offline`)
-      }
-    }
-    window.addEventListener("offline", updateAddress)
-  }
+	async _setup() {
+		this.LOG("accelerator-home-ui version: " + JSON.stringify(Settings.get("platform", "version")));
+		Storage.set("ResolutionChangeInProgress", false);
+		Router.startRouter(routes, this);
+		document.onkeydown = e => {
+			if (e.keyCode == Keymap.Backspace) {
+				e.preventDefault();
+			}
+		};
 
-  static _template() {
-    return {
-      Pages: {
-        // this hosts all the pages
-        forceZIndexContext: true
-      },
-      Widgets: {
-        VideoInfoChange: {
-          type: VideoInfoChange
-        },
-        Menu: {
-          type: Menu
-        },
-        Fail: {
-          type: Failscreen,
-        },
-        Volume: {
-          type: Volume
-        },
-        TvOverlays: {
-          type: TvOverlayScreen
-        },
-        ChannelOverlay: {
-          type: ChannelOverlay
-        },
-        SettingsOverlay: {
-          type: SettingsOverlay
-        },
-        AppCarousel: {
-          type: AppCarousel
-        },
-        MiracastNotification: {
-          zIndex: 999,
-          type:MiracastNotification
-        }
-      },
-      VoiceMicOverlay: {
-        zIndex: 1000,
-        type: VoiceMicOverlay
-      },
-      VideoScreen: {
-        alpha: 0,
-        w: 2000,
-        h: 1500,
-        zIndex: 999,
-        type: VideoScreen
-      },
-      Failscreen1: {
-        alpha: 0,
-        type: Failscreen1
-      },
-      AAMPVideoPlayer: {
-        type: AAMPVideoPlayer
-      },
-      ScreenSaver: {
-        alpha: 0,
-        w: 2000,
-        h: 1500,
-        zIndex: 999,
-        src: Utils.asset('images/tvShows/fantasy-island.jpg')
-      }
-    }
-  }
+		const updateAddress = () => {
+			if (window.navigator.onLine) {
+				this.LOG("is online");
+			} else {
+				this.LOG(`is offline`)
+			}
+		}
+		window.addEventListener("offline", updateAddress)
 
-  static language() {
-    return {
-      file: Utils.asset('language/language-file.json'),
-      language: ("ResidentApp" === GLOBALS.selfClientName ? CONFIG.language :Localization.language()) || 'en'
-    }
-  }
+		try {
+			await AppController.get().init();
+		} catch (err) {
+			this.ERR(`AppController.init(): ${err}`);
+		}
+	}
 
-  $updateTimeZone(timezone) {
-    this.tag('Menu').updateTimeZone(timezone)
-  }
+	static _template() {
+		return {
+			Pages: {
+				// this hosts all the pages
+				forceZIndexContext: true
+			},
+			Widgets: {
+				VideoInfoChange: {
+					type: VideoInfoChange
+				},
+				Menu: {
+					type: Menu
+				},
+				Fail: {
+					type: Failscreen,
+				},
+				FailOk: {
+					type: FailAndOkScreen,
+				},
+				Volume: {
+					type: Volume
+				},
+				TvOverlays: {
+					type: TvOverlayScreen
+				},
+				ChannelOverlay: {
+					type: ChannelOverlay
+				},
+				SettingsOverlay: {
+					type: SettingsOverlay
+				},
+				AppCarousel: {
+					type: AppCarousel
+				},
+				MiracastNotification: {
+					zIndex: 999,
+					type: MiracastNotification
+				}
+			},
+			VoiceMicOverlay: {
+				zIndex: 1000,
+				type: VoiceMicOverlay
+			},
+			VideoScreen: {
+				alpha: 0,
+				w: 2000,
+				h: 1500,
+				zIndex: 999,
+				type: VideoScreen
+			},
+			Failscreen1: {
+				alpha: 0,
+				type: Failscreen1
+			},
+			ScreenSaver: {
+				alpha: 0,
+				w: 2000,
+				h: 1500,
+				zIndex: 999,
+				src: Utils.asset('images/tvShows/fantasy-island.jpg')
+			}
+		}
+	}
 
-  _captureKey(key) {
-    console.log("Got keycode : " + JSON.stringify(key.keyCode))
-    console.log("powerState ===>", GLOBALS.powerState)
-    if(GLOBALS.powerState !=="ON") {
-      appApi.setPowerState("ON").then(res => {
-        res.success ? console.log("successfully set the power state to ON from ", GLOBALS.powerState) : console.log("Failure while turning ON the device")
-      })
-      return true
-    }
-    this.$hideImage(0);
-    return this._performKeyPressOPerations(key)
-  }
-  _performKeyPressOPerations(key) {
-    let self = this;
-    if ((key.keyCode == Keymap.Home || key.keyCode == Keymap.Escape)  && !Router.isNavigating()) {
-      if (GLOBALS.topmostApp.includes("dac.native")) {
-        this.jumpToRoute("apps");
-      }
-      else if (GLOBALS.Miracastclientdevicedetails.state==="INITIATED"||GLOBALS.Miracastclientdevicedetails.state==="INPROGRESS ")
-      {
-        miracast.stopClientConnection(GLOBALS.Miracastclientdevicedetails.mac,GLOBALS.Miracastclientdevicedetails.name)
-      }
-      else if(GLOBALS.Miracastclientdevicedetails.state==="PLAYING")
-      {
-        miracast.stopRequest(GLOBALS.Miracastclientdevicedetails.mac,GLOBALS.Miracastclientdevicedetails.name,300)
-      }
-      else {
-        this.jumpToRoute("menu"); //method to exit the current app(if any) and route to home screen
-      }
-      return true
-    }
-    else if (key.keyCode == Keymap.Inputs_Shortcut && !Router.isNavigating()) { //for inputs overlay
-      if (GLOBALS.topmostApp !== GLOBALS.selfClientName) {
-        if (Router.getActiveHash() === "tv-overlay/inputs") {
-          Router.reload();
-        } else {
-          Router.navigate("tv-overlay/inputs", false);
-        }
-        this._moveApptoFront(GLOBALS.selfClientName, true)
-      } else {
-        if (Router.getActiveHash() === "dtvplayer") {
-          Router.focusWidget('TvOverlays');
-          Router.getActiveWidget()._setState("OverlayInputScreen")
-        }
-      }
-      return true
-    }
-    else if (key.keyCode == Keymap.Picture_Setting_Shortcut && !Router.isNavigating()) { //for video settings overlay
-      if (GLOBALS.topmostApp !== GLOBALS.selfClientName) {
-        if (Router.getActiveHash() === "tv-overlay/settings") {
-          Router.reload();
-        } else {
-          Router.navigate("tv-overlay/settings", false);
-        }
-        this._moveApptoFront(GLOBALS.selfClientName, true)
-      } else {
-        if (Router.getActiveHash() === "dtvplayer") {
-          Router.focusWidget('TvOverlays');
-          Router.getActiveWidget()._setState("OverlaySettingsScreen")
-        }
-      }
-      return true;
-    }
-    else if (key.keyCode == Keymap.Settings_Shortcut && !Router.isNavigating()) {
-      if (GLOBALS.topmostApp === GLOBALS.selfClientName) { //launch settings overlay/page depending on the current route.
-        if (Router.getActiveHash() === "player" || Router.getActiveHash() === "dtvplayer" || Router.getActiveHash() === "usb/player") { //player supports settings overlay, so launch it as overlay
-          if (Router.getActiveWidget() && Router.getActiveWidget().__ref === "SettingsOverlay") { //currently focused on settings overlay, so hide it
-            Router.focusPage();
-          }
-          else { //launch the settings overlay
-            Router.focusWidget('SettingsOverlay');
-          }
-        } else { //navigate to settings page for all other routes
-          Router.navigate("settings")
-        }
-      } else { //currently on some application
-        if (Router.getActiveHash() === "applauncher") { //if route is applauncher just focus the overlay widget
-          if (Router.getActiveWidget() && Router.getActiveWidget().__ref === "SettingsOverlay") { //currently focused on settings overlay, so hide it
-            Router.focusPage();
-            this._moveApptoFront(GLOBALS.topmostApp, true)
-          }
-          else { //launch the settings overlay
-            this._moveApptoFront(GLOBALS.selfClientName, true)
-            Router.focusWidget('SettingsOverlay');
-          }
-        } else { //if on some other route while on an application, route to applauncher before launching the settings overlay
-          this._moveApptoFront(GLOBALS.selfClientName, true)
-          Router.navigate("applauncher");
-          Router.focusWidget('SettingsOverlay');
-        }
-      }
-      return true;
-    }
-    else if (key.keyCode == Keymap.Guide_Shortcut && !Router.isNavigating()) {
-      this.jumpToRoute("epg"); //method to exit the current app(if any) and route to home screen
-      return true
-    }
-    else if (key.keyCode == Keymap.Amazon && !Router.isNavigating()) {
-      return this.launchFeaturedApp( "Amazon")
-    }
-    else if (key.keyCode == Keymap.Youtube && !Router.isNavigating()) {
-      this.launchFeaturedApp("YouTube")
-      return true
-    }
-    else if (key.keyCode == Keymap.Netflix && !Router.isNavigating()) { //launchLocation mapping is in launchApp method in AppApi.js
-      this.launchFeaturedApp("Netflix")
-      return true
-    }
-    else if (key.keyCode == Keymap.AppCarousel && !Router.isNavigating()) {
-      if (GLOBALS.topmostApp === GLOBALS.selfClientName) { // if resident app is on focus
-        if (Router.getActiveHash() === "menu") {
-          return true;
-        }
-        else if (Router.getActiveWidget() && Router.getActiveWidget().__ref === "AppCarousel") { //currently focused on appcarousel, so hide it
-          Router.focusPage();
-        }
-        else { //launch the app carousel
-          Router.focusWidget("AppCarousel")
-        }
-      } else { //currently on some application
-        if (Router.getActiveHash() === "applauncher") { //if route is applauncher just focus the overlay widget
-          if (Router.getActiveWidget() && Router.getActiveWidget().__ref === "AppCarousel") { //currently focused on settings overlay, so hide it
-            Router.focusPage();
-            this._moveApptoFront(GLOBALS.topmostApp, true)
-          }
-          else { //launch the settings overlay
-            this._moveApptoFront(GLOBALS.selfClientName, true)
-            Router.focusWidget('AppCarousel');
-          }
-        } else { //if on some other route while on an application, route to applauncher before launching the settings overlay
-          this._moveApptoFront(GLOBALS.selfClientName, true)
-          Router.navigate("applauncher");
-          Router.focusWidget('AppCarousel');
-        }
-      }
-      return true
-    }
-    else if (key.keyCode == Keymap.Power) {
-      // Remote power key and keyboard F1 key used for STANDBY and POWER_ON
-      return this._powerKeyPressed()
-    } else if (key.keyCode === Keymap.AudioVolumeMute && !Router.isNavigating()) {
-      if (GLOBALS.topmostApp === GLOBALS.selfClientName) {
-        this.tag("Volume").onVolumeMute();
-      } else {
-        console.log("muting on some app")
-        if (Router.getActiveHash() === "applauncher") {
-          console.log("muting on some app while route is app launcher")
-          RDKShellApis.moveToFront(GLOBALS.selfClientName)
-          RDKShellApis.setVisibility(GLOBALS.selfClientName, true)
-          this.tag("Volume").onVolumeMute();
-        } else {
-          console.log("muting on some app while route is NOT app launcher")
-          RDKShellApis.moveToFront(GLOBALS.selfClientName)
-          RDKShellApis.setVisibility(GLOBALS.selfClientName, true)
-          Router.navigate("applauncher");
-          this.tag("Volume").onVolumeMute();
-        }
-      }
-      return true
-    } else if (key.keyCode == Keymap.AudioVolumeUp && !Router.isNavigating()) {
-      if (GLOBALS.topmostApp === GLOBALS.selfClientName) {
-        this.tag("Volume").onVolumeKeyUp();
-      } else {
-        console.log("muting on some app")
-        if (Router.getActiveHash() === "applauncher") {
-          console.log("muting on some app while route is app launcher")
-          RDKShellApis.moveToFront(GLOBALS.selfClientName)
-          RDKShellApis.setVisibility(GLOBALS.selfClientName, true)
-          this.tag("Volume").onVolumeKeyUp();
-        } else {
-          console.log("muting on some app while route is NOT app launcher")
-          RDKShellApis.moveToFront(GLOBALS.selfClientName)
-          RDKShellApis.setVisibility(GLOBALS.selfClientName, true)
-          Router.navigate("applauncher");
-          this.tag("Volume").onVolumeKeyUp();
-        }
-      }
-      return true
-    } else if (key.keyCode == Keymap.AudioVolumeDown && !Router.isNavigating()) {
-      if (GLOBALS.topmostApp === GLOBALS.selfClientName) {
-        this.tag("Volume").onVolumeKeyDown();
-      } else {
-        console.log("muting on some app")
-        if (Router.getActiveHash() === "applauncher") {
-          console.log("muting on some app while route is app launcher")
-          RDKShellApis.moveToFront(GLOBALS.selfClientName)
-          RDKShellApis.setVisibility(GLOBALS.selfClientName, true)
-          this.tag("Volume").onVolumeKeyDown();
-        } else {
-          console.log("muting on some app while route is NOT app launcher")
-          RDKShellApis.moveToFront(GLOBALS.selfClientName)
-          RDKShellApis.setVisibility(GLOBALS.selfClientName, true)
-          Router.navigate("applauncher");
-          this.tag("Volume").onVolumeKeyDown();
-        }
-      }
-      return true
-    } else {
-      return false
-    }
-  }
+	static language() {
+		return {
+			file: Utils.asset('language/language-file.json'),
+			language: ("com.rdkcentral.refui" === GLOBALS.selfclientAppName) ? CONFIG.language : 'en'
+		}
+	}
 
-  AvDecodernotificationcall() {
-    thunder.on('org.rdk.DeviceDiagnostics', 'onAVDecoderStatusChanged', notification => {
-      console.log(new Date().toISOString() + "AvDecoderStatusNotification: ", JSON.stringify(notification))
-    })
-  }
+	$updateTimeZone(timezone) {
+		this.tag('Menu').updateTimeZone(timezone)
+	}
 
-  userInactivity() {
-    PersistentStoreApi.get().activate().then(() => {
-      PersistentStoreApi.get().getValue('ScreenSaverTime', 'timerValue').then(result => {
-        // check if result has value property and if it is not undefined^M
-        if (result && result.value && result.value !== undefined && result.value !== "Off") {
-          console.log("App PersistentStoreApi screensaver timer value is: " + result.value);
-          RDKShellApis.enableInactivityReporting(true).then(() => {
-            RDKShellApis.setInactivityInterval(result.value).then(() => {
-              this.userInactivity = thunder.on('org.rdk.RDKShell', 'onUserInactivity', notification => {
-                console.log("UserInactivityStatusNotification: ", JSON.stringify(notification))
-                appApi.getAvCodeStatus().then(result => {
-                  console.log("Avdecoder", result.avDecoderStatus);
-                  if ((result.avDecoderStatus === "IDLE" || result.avDecoderStatus === "PAUSE") && GLOBALS.topmostApp === "") {
-                    this.$hideImage(1);
-                  }
-                })
-              })
-            })
-          });
-        } else {
-          console.warn("App PersistentStoreApi screensaver timer value is not set or is Off.")
-          RDKShellApis.enableInactivityReporting(false).then(() => {
-            this.userInactivity.dispose();
-          })
-        }
-      }).catch(err => {
-        console.error("App PersistentStoreApi getValue error: " + JSON.stringify(err));
-        RDKShellApis.enableInactivityReporting(false).then(() => {
-          this.userInactivity.dispose();
-        })
-      });
-    }).catch(err => {
-      console.error("App PersistentStoreApi activation error: " + JSON.stringify(err));
-      reject(err);
-    });
-  }
+	_captureKey(key) {
+		this.LOG("PowerState: " + JSON.stringify(GLOBALS.powerState) + " and got keycode: " + JSON.stringify(key.keyCode))
+		if (GLOBALS.powerState === PowerState.POWER_STATE_DEEP_SLEEP || GLOBALS.powerState === PowerState.POWER_STATE_LIGHT_SLEEP) {
+			if (key.keyCode !== Keymap.Power) {
+				this.LOG("Ignoring non-power key press while device is in sleep state")
+				return true
+			}
+			this.initializeInactivityEngine();
+			return this._performKeyPressOPerations(key)
+		} else if (GLOBALS.powerState !== PowerState.POWER_STATE_ON) {
+			appApi.setPowerState(PowerState.POWER_STATE_ON).then(res => {
+				res ? this.LOG("successfully set the power state to ON from " + JSON.stringify(GLOBALS.powerState)) : this.LOG("Failure while turning ON the device")
+				GLOBALS.powerState = PowerState.POWER_STATE_ON;
+				this.LOG("powerState after ===>" + JSON.stringify(GLOBALS.powerState))
+				this.initializeInactivityEngine();
+			})
+			.catch(err => {
+				this.ERR("Error waking device: " + JSON.stringify(err));
+			})
+			return true
+		}
+		this.$hideImage(0);
+		return this._performKeyPressOPerations(key)
+	}
 
-  $hideImage(alpha) {
-    if (alpha === 1) {
-      this.tag("Widgets").visible = false;
-      this.tag("Pages").visible = false;
-    }
-    else {
-      this.tag("Widgets").visible = true;
-      this.tag("Pages").visible = true;
-    }
-    this.tag("VideoScreen").alpha = alpha;
-    // this.tag("ScreenSaver").alpha = alpha;
-  }
-  _init() {
+	_normalizeCecKeyCode(keyCode) {
+		const value = Number(keyCode);
+		if (Number.isNaN(value)) return null;
 
-    let self = this;
-    self.appIdentifiers = {
-      "YouTubeTV": "n:4",
-      "YouTube": "n:3",
-      "Netflix": "n:1",
-      "Amazon Prime": "n:2",
-      "Amazon": "n:2",
-      "Prime": "n:2"
-    }
-    appApi.getPowerStateIsManagedByDevice().then(res => {
-      if (!res.powerStateManagedByDevice) {
-        this._getPowerStatebeforeReboot();
-      } else {
-        appApi.getPowerState().then(res => {
-          GLOBALS.powerState = res.success ? res.powerState : "ON";
-        });
-      }
-    }).catch(err => this._getPowerStatebeforeReboot());
-    keyIntercept(GLOBALS.selfClientName).catch(err => {
-      console.error("App _init keyIntercept err:", JSON.stringify(err));
-    });
-    this.userInactivity();
-    this._registerFireboltListeners()
+		switch (value) {
+			case 0x41: return Keymap.AudioVolumeUp;
+			case 0x42: return Keymap.AudioVolumeDown;
+			case 0x43: return Keymap.AudioVolumeMute;
+			case 0x01: return Keymap.ArrowUp;
+			case 0x02: return Keymap.ArrowDown;
+			case 0x03: return Keymap.ArrowLeft;
+			case 0x04: return Keymap.ArrowRight;
+			case 0x00: return Keymap.Enter;
+			case 0x09: return Keymap.Home;
+			case 0x0D: return Keymap.Escape;
+			case 0x20: return 48; // 0
+			case 0x21: return 49; // 1
+			case 0x22: return 50; // 2
+			case 0x23: return 51; // 3
+			case 0x24: return 52; // 4
+			case 0x25: return 53; // 5
+			case 0x26: return 54; // 6
+			case 0x27: return 55; // 7
+			case 0x28: return 56; // 8
+			case 0x29: return 57; // 9
+			default: return null;
+		}
+	}
 
-    Keyboard.provide('xrn:firebolt:capability:input:keyboard', new KeyboardUIProvider(this))
-    console.log("Keyboard provider registered")
-    PinChallenge.provide('xrn:firebolt:capability:usergrant:pinchallenge', new PinChallengeProvider(this))
-    console.log("PinChallenge provider registered")
-    AcknowledgeChallenge.provide('xrn:firebolt:capability:usergrant:acknowledgechallenge', new AckChallengeProvider(this))
-    console.log("Acknowledge challenge provider registered")
+	_handleHdmiCecKeyPress(notification) {
+		const rawKeyCode = notification &&
+			(notification.keyCode ?? notification.keycode ??
+			 notification.keycodeValue ?? notification.code);
+		const mappedKeyCode = this._normalizeCecKeyCode(rawKeyCode);
 
-    appApi.deviceType().then(result => {
-      console.log("App detected deviceType as:", ((result.devicetype != null) ? result.devicetype : "tv"));
-      Storage.set("deviceType", ((result.devicetype != null) ? result.devicetype : "tv"));
-    });
-    thunder.Controller.activate({ callsign: 'org.rdk.UserPreferences' }).then(result => {
-      console.log("App UserPreferences plugin activation result: " + result)
-    }).catch(err => {
-      console.error("App UserPreferences plugin activation error: " + JSON.stringify(err));
-      Metrics.error(Metrics.ErrorType.OTHER, 'PluginError', "Thunder Controller Activate error " + JSON.stringify(err), false, null)
-    })
-    thunder.Controller.activate({ callsign: 'org.rdk.System' }).then(result => {
-      console.log("App System plugin activation result: " + result)
-      appApi.setNetworkStandbyMode().then(result => {
-        if (!result.success) {
-          console.warn("App RFC setNetworkStandbyMode returned false; trying updated API.")
-          let param = {
-            wakeupSources: [
-              {
-                "WAKEUPSRC_WIFI": true,
-                "WAKEUPSRC_IR": true,
-                "WAKEUPSRC_POWER_KEY": true,
-                "WAKEUPSRC_CEC": true,
-                "WAKEUPSRC_LAN": true
-              }
-            ]
-          }
-          appApi.setWakeupSrcConfiguration(param);
-        }
-      })
-    }).catch(err => {
-      console.error("App System plugin activation error: " + JSON.stringify(err));
-    })
-    appApi.getPluginStatus("org.rdk.DeviceDiagnostics").then(res => {
-      console.log("App DeviceDiagnostics state:", res[0].state)
-      if (res[0].state === "deactivated") {
-        thunder.Controller.activate({ callsign: 'org.rdk.DeviceDiagnostics' }).then(() => {
-          this.AvDecodernotificationcall();
-        }).catch(err => {
-          console.error("App DeviceDiagnostics plugin activation error: " + JSON.stringify(err));
-        })
-      }
-      else {
-        this.AvDecodernotificationcall();
-      }
-    })
+		if (mappedKeyCode == null) {
+			this.WARN("Ignoring unsupported HdmiCecSource keyCode");
+			return;
+		}
 
-    appApi.getHDCPStatus().then(result => {
-      Storage.set("UICacheonDisplayConnectionChanged", result.isConnected);
-    })
+		RDKWindowManager.get().generateKey(mappedKeyCode);
+	}
 
-    if (GLOBALS.topmostApp !== "HDMI") { //to default to hdmi, if previous input was hdmi
-      GLOBALS.topmostApp = GLOBALS.selfClientName;//to set the application type to none
-    }
-    GLOBALS.LastvisitedRoute=Storage.get("lastVisitedRoute")
-    GLOBALS.Setup=Storage.get("setup")
-    Storage.set("lastVisitedRoute", "menu"); //setting to menu so that it will be always defaulted to #menu
-    GLOBALS.LastvisitedRoute="menu";
-    appApi.enableDisplaySettings().then(res => { console.log(`results : ${JSON.stringify(res)}`) }).catch(err => {
-      console.error("error while enabling displaysettings:" + JSON.stringify(err));
-    })
-    appApi.cobaltStateChangeEvent()
-
-    this.xcastApi = new XcastApi()
-    this.xcastApi.activate().then(result => {
-      let serialNumber;
-      try {
-        appApi.getSerialNumber().then(res => {
-          serialNumber = res;
-          console.log("App getSerialNumber result:", serialNumber);
-          appApi.getModelName().then(modelName => {
-            let friendlyName = modelName + "_" + serialNumber;
-            this.xcastApi.setFriendlyName(friendlyName).then(  async (result) => {
-            try {
-              await xcastApi.setStandbyBehavior("active").then(async res =>{
-                  await appApi.getPluginStatus("Cobalt").then(async res=>{
-                    let params = {"applications": []}
-                    params.applications.push({
-                        "names": ["YouTube"],
-                        "prefixes": ["myYouTube"],
-                        "cors": [".youtube.com"],
-                        "properties": { "allowStop": true },
-                        "launchParameters": { "query": "source_type=12","payload": "..." }
-                    })
-                    await xcastApi.registerApplications(params).then(res=>{
-                    })
-                  })
-                  await appApi.getPluginStatus("Amazon").then(async res=>{
-                    let params = {"applications": []}
-                    params.applications.push({
-                        "names": ["AmazonInstantVideo"],
-                        "prefixes": ["myPrimeVideo"],
-                        "cors": [".amazon.com"],
-                        "properties": { "allowStop": true },
-                        "launchParameters": { "query": "source_type=12","payload": "..." }
-                    })
-                    await xcastApi.registerApplications(params).then(res=>{
-                    })
-                  })
-                  await appApi.getPluginStatus("Netflix").then(async res=>{
-                    let params = {"applications": []}
-                    params.applications.push({
-                        "names": ["Netflix"],
-                        "prefixes": ["myNetflix"],
-                        "cors": [".netflix.com"],
-                        "properties": { "allowStop": true },
-                        "launchParameters": { "query": "source_type=12","payload": "..." }
-                    })
-                    await xcastApi.registerApplications(params).then(res=>{
-                    })
-                  })
-                  console.log("Xcast register app param " + JSON.stringify(params))
-              })
-          } catch (error) {
-              console.error( "plugin check and registerapllication error for register" +error)
-          }
-              console.log("App XCAST setFriendlyName result:", result);
-            }).catch(error => {
-              console.error("App Error setting friendlyName:", error);
-            });
-          }).catch(error => {
-            console.error("App Error retrieving modelName:", error);
-          });
-        }).catch(error => {
-          console.error("App Error getSerialNumber:", error);
-        });
-      } catch (error) {
-        console.log(error);
-      }
-      if (result) {
-        this.registerXcastListeners()
-      }
-    })
-
-    thunder.on('Controller.1', 'all', noti => {
-      console.log("App controller notification:", noti)
-      if ((noti.data.url && noti.data.url.slice(-5) === "#boot") || (noti.data.httpstatus && noti.data.httpstatus != 200 && noti.data.httpstatus != -1)) { // to exit metro apps by pressing back key & to auto exit webapp if httpstatus is not 200
-        appApi.exitApp(GLOBALS.topmostApp);
-      }
-      // TODO: make the check based on XcastApi.supportedApps() list
-      if (Object.prototype.hasOwnProperty.call(noti, "callsign") && (noti.callsign.startsWith("YouTube") || noti.callsign.startsWith("Amazon") || noti.callsign.startsWith("Netflix"))) {
-        let params = { applicationName: noti.callsign, state: 'stopped' };
-        switch (noti.data.state) {
-          case "activated":
-          case "resumed":
-            params.state = 'running';
-            break;
-          case "Activation":
-          case "deactivated":
-          case "Deactivation":
-            params.state = 'stopped';
-            break;
-          case "hibernated":
-          case "suspended":
-            params.state = 'suspended';
-            break;
-          case "Precondition":
-            break;
-        }
-        if (noti.callsign.startsWith("Amazon")) {
-          params.applicationName = "AmazonInstantVideo";
-        }
-        console.log("App Controller state change to xcast: ", JSON.stringify(params));
-        this.xcastApi.onApplicationStateChanged(params);
-        params = null;
-      }
-      if (noti.callsign === "org.rdk.HdmiCecSource") {
-        this.SubscribeToHdmiCecSourcevent(noti.data.state,self.appIdentifiers)
-      }
-      if (noti.callsign === "org.rdk.MiracastPlayer") {
-        if(noti.data.state==="activated"){
-          console.log("subscribing the events for player")
-          this.SubscribeToMiracastPlayer()
-        }
-      }
-      if (noti.callsign === "org.rdk.MiracastService") {
-        if(noti.data.state==="activated"){
-          console.log("subscribing the events for Service")
-          this.SubscribeToMiracastService()
-        }
-      }
-    })
-    this._subscribeToRDKShellNotifications()
-    appApi.getPluginStatus("Cobalt").then(() => {
-      /* Loop through YouTube variants and set respective urls. */
-      JSON.parse(JSON.stringify(appListInfo)).forEach(appInfo => {
-        if (Object.prototype.hasOwnProperty.call(appInfo, "applicationType") && appInfo.applicationType.startsWith("YouTube") && Object.prototype.hasOwnProperty.call(appInfo, "uri") && appInfo.uri.length) {
-          thunder.Controller.clone({ callsign: "Cobalt", newcallsign: appInfo.applicationType }).then(result => {
-            console.log("App Controller.clone Cobalt as " + appInfo.applicationType + " done.", result);
-          }).catch(err => {
-            console.error("App Controller clone Cobalt for " + appInfo.applicationType + " failed: ", err);
-            Metrics.error(Metrics.ErrorType.OTHER, "PluginError", `Controller clone Cobalt for ${appInfo.applicationType} failed: ${err}`, false, null)
-            // TODO: hide YouTube Icon and listing from Menu, AppCarousel, Channel overlay and EPG page.
-          })
-
-          appApi.getPluginStatus(appInfo.applicationType).then(res => {
-            if (res[0].state !== "deactivated") {
-              thunder.Controller.deactivate({ callsign: appInfo.applicationType }).catch(err => {
-                console.error("App Controller.deactivate " + appInfo.applicationType + " failed. It may not work.", err);
-                Metrics.error(Metrics.ErrorType.OTHER, "pluginError", `App Controller.deactivate failed for ${appInfo.applicationType} with ${err}`, false, null)
-              })
-            }
-            /* Do not change YouTube's configuration as Page-visibility test runs on that. */
-            if (res[0].callsign !== "YouTube") {
-              thunder.call('Controller', `configuration@${appInfo.applicationType}`).then(result => {
-                /* Ensure appending '?' so that later params can be directly appended. */
-                result.url = appInfo.uri + "?"; // Make sure that appListInfo.js has only base url.
-                thunder.call('Controller', `configuration@${appInfo.applicationType}`, result).then(() => {
-                  Storage.set(appInfo.applicationType + "DefaultURL", appInfo.uri + "?"); // Make sure that appListInfo.js has only base url.
-                }).catch(err => {
-                  console.error("App Controller.configuration@" + appInfo.applicationType + " set failed. It may not work." + JSON.stringify(err));
-                  Metrics.error(Metrics.ErrorType.OTHER, "pluginError", `App Controller.configuration for ${appInfo.applicationType} set failed. It may not work. ${JSON.stringify(err)}`, false, null)
-                })
-              }).catch(err => {
-                console.error("App Controller.configuration@" + appInfo.applicationType + " get failed. It may not work." + JSON.stringify(err));
-                Metrics.error(Metrics.ErrorType.OTHER, "pluginError", `App Controller.configuration@ for ${appInfo.applicationType} failed with ${JSON.stringify(err)}`, false, null)
-              })
-            } else {
-              /* Just store the plugin configured url as default url and ensure '?' is appended. */
-              Storage.set(appInfo.applicationType + "DefaultURL", (res[0].configuration.url.includes('?') ? res[0].configuration.url : res[0].configuration.url + "?"));
-            }
-          }).catch(err => {
-            console.error("App getPluginStatus " + appInfo.applicationType + " Error: " + JSON.stringify(err));
-          })
-        }
-      });
-    }).catch(err => {
-      console.error("App getPluginStatus Cobalt error: ", err);
-    })
-    //video info change events begin here---------------------
-    /********************   RDKUI-341 CHANGES - DEEP SLEEP/LIGHT SLEEP **************************/
-    this._subscribeToControlNotifications()
-    let cachedPowerState = Storage.get('SLEEPING');
-    console.log('cached power state', cachedPowerState)
-    console.log(typeof cachedPowerState)
-    if (cachedPowerState) {
-      appApi.getWakeupReason().then(result => {
-        if (result.result.wakeupReason !== 'WAKEUP_REASON_UNKNOWN') {
-          cachedPowerState = 'ON'
-        }
-      })
-      appApi.setPowerState(cachedPowerState).then(result => {
-        if (result.success) {
-          console.log("successfully set powerstate to: " + cachedPowerState)
-        }
-      })
-    }
-    appApi.getPluginStatus('org.rdk.MiracastPlayer').then(result => {
-      if (result[0].state === "activated")
-      {
-        this.SubscribeToMiracastPlayer()
-      }
-      else
-      {
-        miracast.activatePlayer().then((res)=>{
-          console.log("activating the miracst player from app.js "+ res)
-        }).catch((err) => console.error(err))
-      }
-    })
-    appApi.getPluginStatus('org.rdk.MiracastService').then(result => {
-      if (result[0].state === "activated")
-      {
-        miracast.getEnable().then((res)=>{
-          if(!res.enabled)
-          {
-            miracast.setEnable(true)
-          }
-        })
-        this.SubscribeToMiracastService()
-      }
-      else
-      {
-        miracast.activateService().then((res)=>{
-          miracast.getEnable().then(async (res)=>{
-            if(!res.enabled)
-            {
-              await miracast.setEnable(true)
-            }
-          })
-          console.log("activating the miracst Service from app.js "+ res)
-        }).catch((err) => console.error(err))
-      }
-    })
-    /********************   RDKUI-303 - PAGE VISIBILITY API **************************/
-
-    //ACTIVATING HDMI CEC PLUGIN
-    appApi.getPluginStatus('org.rdk.HdmiCecSource').then(result => {
-      if (result[0].state === "activated")
-      {
-        this.SubscribeToHdmiCecSourcevent(result[0].state,self.appIdentifiers)
-        let getfriendlyname, getosdname;
-          setTimeout(() => {
-            xcastApi.getFriendlyName().then(res => {
-              getfriendlyname = res.friendlyname;
-              console.log("XcastApi getFriendlyName :" + getfriendlyname);
-            }).catch(err => {
-              console.error('XcastApi getFriendlyName Error: ', err);
-            })
-            cecApi.getOSDName().then(result => {
-              getosdname = result.name;
-              console.log("CECApi getOSDName :" + getosdname);
-              if (getfriendlyname !== getosdname) {
-                cecApi.setOSDName(getfriendlyname);
-              }
-            }).catch(err => {
-              console.error('CECApi getOSDName Error :', err);
-            })
-          }, 5000);
-          cecApi.getActiveSourceStatus().then((res) => {
-            Storage.set("UICacheCECActiveSourceStatus", res);
-            console.log("App getActiveSourceStatus: " + res + " UICacheCECActiveSourceStatus:" + Storage.get("UICacheCECActiveSourceStatus"));
-          });
-      }
-      else
-      {
-        cecApi.activate().then(() => {
-          let getfriendlyname, getosdname;
-          setTimeout(() => {
-            xcastApi.getFriendlyName().then(res => {
-              getfriendlyname = res.friendlyname;
-              console.log("XcastApi getFriendlyName :" + getfriendlyname);
-            }).catch(err => {
-              console.error('XcastApi getFriendlyName Error: ', err);
-            })
-            cecApi.getOSDName().then(result => {
-              getosdname = result.name;
-              console.log("CECApi getOSDName :" + getosdname);
-              if (getfriendlyname !== getosdname) {
-                cecApi.setOSDName(getfriendlyname);
-              }
-            }).catch(err => {
-              console.error('CECApi getOSDName Error :', err);
-            })
-          }, 5000);
-          cecApi.getActiveSourceStatus().then((res) => {
-            Storage.set("UICacheCECActiveSourceStatus", res);
-            console.log("App getActiveSourceStatus: " + res + " UICacheCECActiveSourceStatus:" + Storage.get("UICacheCECActiveSourceStatus"));
-          });
-        }).catch((err) => console.log(err))
-      }
-    })
-    this._subscribeToIOPortNotifications()
-
-    this._updateLanguageToDefault()
-  }
-
-  SubscribeToMiracastService() {
-    thunder.on('org.rdk.MiracastService.1', 'onClientConnectionRequest', data => {
-    console.log('onClientConnectionRequest ' + JSON.stringify(data));
-    this.tag("MiracastNotification").notify(data)
-    if(GLOBALS.topmostApp===GLOBALS.selfClientName)
-    {
-      Router.focusWidget("MiracastNotification")
-    }
-
-    else{
-      this._moveApptoFront(GLOBALS.selfClientName, true)
-      Router.navigate("applauncher");
-      Router.focusWidget("MiracastNotification")
-    }
-    });
-    thunder.on('org.rdk.MiracastService.1', 'onLaunchRequest', data => {
-    miracast.playRequest(
-        data.device_parameters.source_dev_ip,
-        data.device_parameters.source_dev_mac ,
-        data.device_parameters.source_dev_name,
-        data.device_parameters.sink_dev_ip,
-        0,
-        0,
-        1920,
-        1080,
-    )
-    console.log('onLaunchRequest ' + JSON.stringify(data));
-    });
-    thunder.on('org.rdk.MiracastService.1', 'onClientConnectionError', data => {
-      if(data.name===GLOBALS.Miracastclientdevicedetails.name)
-      {
-        miracast.stopRequest(GLOBALS.Miracastclientdevicedetails.mac,GLOBALS.Miracastclientdevicedetails.name,300)
-      }
-      if(GLOBALS.topmostApp===GLOBALS.selfClientName)
-      {
-        this.tag("Fail").notify({title:Language.translate("Miracast Status"),msg:`${Language.translate("Reason Code :")}  ${data.error_code} ${Language.translate("Reason :")}${data.reason} `})
-        Router.focusWidget("Fail")
-      }
-
-      else{
-        this._moveApptoFront(GLOBALS.selfClientName, true)
-        Router.navigate("applauncher");
-        this.tag("Fail").notify({title:Language.translate("Miracast Status"),msg:`${Language.translate("Reason Code :")} ${data.error_code} ${Language.translate("Reason :")}${data.reason} `})
-        Router.focusWidget("Fail")
-      }
-    console.log('onClientConnectionError ' + JSON.stringify(data));
-    });
-  }
-
-  SubscribeToMiracastPlayer() {
-    thunder.on('org.rdk.MiracastPlayer.1', 'onStateChange', data => {
-      console.log('onStateChange ' + JSON.stringify(data));
-      GLOBALS.Miracastclientdevicedetails=data
-      if(data.state==="PLAYING")
-      {
-        if (GLOBALS.topmostApp != GLOBALS.selfClientName) {
-          appApi.exitApp(GLOBALS.topmostApp).then(()=>{
-              RDKShellApis.setVisibility(GLOBALS.topmostApp,GLOBALS.topmostApp,false)
-              miracast.updatePlayerState(data.mac,data.state,data.reason_code,data.reason)
-              GLOBALS.topmostApp="MiracastPlayer"
-          }).catch(err => {
-            console.log("exitapp err: " + err)
-          });}
-          else{
-            RDKShellApis.setVisibility(GLOBALS.selfClientName,GLOBALS.selfClientName,false)
-            miracast.updatePlayerState(data.mac,data.state,data.reason_code,data.reason)
-            GLOBALS.topmostApp="MiracastPlayer"
-          }
-
-      }
-      if(data.state === "STOPPED")
-      {
-        RDKShellApis.setVisibility(GLOBALS.selfClientName,true)
-        Router.navigate(GLOBALS.LastvisitedRoute);
-        if(data.reason_code!=200){
-            this.tag("Fail").notify({title:Language.translate("Miracast Status"),msg:`${Language.translate("Reason Code :")} ${data.reason_code} ${Language.translate("Reason :")}${data.reason} `})
-            Router.focusWidget("Fail")
-        }
-        miracast.updatePlayerState(data.mac,data.state,data.reason_code,data.reason)
-        GLOBALS.Miracastclientdevicedetails={mac: null,name: null,reason_code: null,state:null}
-        GLOBALS.topmostApp=GLOBALS.selfClientName
-      }      
-      });
-  }
-
-  _subscribeToRDKShellNotifications() {
-    thunder.on('org.rdk.RDKShell', 'onApplicationActivated', data => {
-      console.warn("[RDKSHELLEVT] onApplicationActivated:", data);
-    });
-    thunder.on('org.rdk.RDKShell', 'onApplicationConnected', data => {
-      console.warn("[RDKSHELLEVT] onApplicationConnected:", data);
-    });
-    thunder.on('org.rdk.RDKShell', 'onApplicationDisconnected', data => {
-      console.warn("[RDKSHELLEVT] onApplicationDisconnected:", data);
-    });
-    thunder.on('org.rdk.RDKShell', 'onApplicationFirstFrame', data => {
-      console.warn("[RDKSHELLEVT] onApplicationFirstFrame:", data);
-    });
-    thunder.on('org.rdk.RDKShell', 'onApplicationLaunched', data => {
-      console.warn("[RDKSHELLEVT] onApplicationLaunched:", data);
-      if ((data.client != GLOBALS.selfClientName) && (GLOBALS.topmostApp === GLOBALS.selfClientName)) {
-        RDKShellApis.setVisibility(GLOBALS.selfClientName, false);
-        GLOBALS.topmostApp = data.client;
-      }
-    });
-    thunder.on('org.rdk.RDKShell', 'onApplicationResumed', data => {
-      console.warn("[RDKSHELLEVT] onApplicationResumed:", data);
-      if ((data.client != GLOBALS.selfClientName) && (GLOBALS.topmostApp === GLOBALS.selfClientName)) {
-        RDKShellApis.setVisibility(GLOBALS.selfClientName, false);
-        GLOBALS.topmostApp = data.client;
-      }
-    });
-    thunder.on('org.rdk.RDKShell', 'onApplicationSuspended', data => {
-      console.warn("[RDKSHELLEVT] onApplicationSuspended:", data);
-    });
-    thunder.on('org.rdk.RDKShell', 'onApplicationTerminated', data => {
-      console.warn("[RDKSHELLEVT] onApplicationTerminated:", data);
-      if ((data.client != GLOBALS.selfClientName) && (GLOBALS.topmostApp != GLOBALS.selfClientName)) {
-        appApi.launchResidentApp(GLOBALS.selfClientName, GLOBALS.selfClientName).then(() => {
-        AlexaApi.get().reportApplicationState("menu", true);
-      });
-        }
-    });
-    thunder.on('org.rdk.RDKShell', 'onHibernated', data => {
-      console.warn("[RDKSHELLEVT] onHibernated:", data);
-      if(data.callsign.startsWith('YouTube'))
-      {
-        RDKShellApis.removeKeyIntercept({"keyCode": 173, "modifiers": [],"client": data.callsign }).then(res=>{console.warn(JSON.stringify(res))})
-        RDKShellApis.removeKeyIntercept({"keyCode": 174, "modifiers": [],"client": data.callsign }).then(res=>{console.warn(JSON.stringify(res))})
-        RDKShellApis.removeKeyIntercept({"keyCode": 175, "modifiers": [],"client": data.callsign }).then(res=>{console.warn(JSON.stringify(res))})
-        RDKShellApis.removeKeyIntercept({
-					"keyCode": 115,
-					"modifiers": [],
-					"client": data.callsign
-				}).then(res => {
-					console.warn(JSON.stringify(res))
+	_performKeyPressOPerations(key) {
+		const activePage = Router.activePage && Router.activePage();
+		if (activePage && activePage.updateInProgress && key.keyCode !== Keymap.Power) {
+			this.LOG("Ignoring hotkey while firmware update is in progress: " + JSON.stringify(key.keyCode));
+		}
+		let self = this;
+		if(GLOBALS.MiracastNotificationstatus && key.keyCode !== Keymap.Power && key.keyCode !== Keymap.Home ) {
+			return false
+		} else if ((key.keyCode == Keymap.Home || key.keyCode == Keymap.Escape) && !Router.isNavigating()) {
+			if (Router.getActiveHash().startsWith("splash")) {
+				if (Router.getActiveHash() !== "splash/language") {
+					Router.navigate("splash/language");
+				}
+				return true;
+			}
+			if (GLOBALS.topmostApp.includes("dac.native")) {
+				this.jumpToRoute("apps");
+			} else if (GLOBALS.Miracastclientdevicedetails.state === "INITIATED" || GLOBALS.Miracastclientdevicedetails.state === "INPROGRESS ") {
+				miracast.stopClientConnection(GLOBALS.Miracastclientdevicedetails.mac, GLOBALS.Miracastclientdevicedetails.name)
+			} else if (GLOBALS.Miracastclientdevicedetails.state === "PLAYING") {
+				miracast.stopRequest(GLOBALS.Miracastclientdevicedetails.mac, GLOBALS.Miracastclientdevicedetails.name, 300)
+			} else if(GLOBALS.MiracastNotificationstatus){
+				this.jumpToRoute("menu");
+				miracast.acceptClientConnection("Reject").then(res=>{
+					if(res.success){Router.focusPage()}
 				})
-      }
-      if(data.success)
-      {
-        if ((GLOBALS.topmostApp === data.client)
-        && (GLOBALS.selfClientName === "ResidentApp"|| GLOBALS.selfClientName === "FireboltMainApp-refui") && GLOBALS.Miracastclientdevicedetails.state !== "PLAYING") {
-        appApi.launchResidentApp(GLOBALS.selfClientName, GLOBALS.selfClientName).then(() => {
-          AlexaApi.get().reportApplicationState("menu", true);
-        });
-      }
-      }
-    });
-    thunder.on('org.rdk.RDKShell', 'onRestored', data => {
-      console.warn("[RDKSHELLEVT] onRestored:", data);
-      if(data.callsign.startsWith('YouTube') )
-        {
-          RDKShellApis.addKeyIntercepts({"intercepts":[{"keys":[{"keyCode":173,"modifiers":[]},{"keyCode":174,"modifiers":[]},{"keyCode":175,"modifiers":[]}, {"keyCode": 115,"modifiers": []}],"client": data.callsign }]}).then(res=>{console.warn(JSON.stringify(res))})
-        }
-    });
-    thunder.on('org.rdk.RDKShell', 'onDestroyed', data => {
-      console.warn("[RDKSHELLEVT] onDestroyed:", data);
-      // No need to handle this when UI is in Firebolt compatible mode.
-      if(data.client.startsWith('YouTube'))
-      {
-        RDKShellApis.removeKeyIntercept({"keyCode": 173, "modifiers": [],"client": data.client }).then(res=>{console.warn(JSON.stringify(res))})
-        RDKShellApis.removeKeyIntercept({"keyCode": 174, "modifiers": [],"client": data.client }).then(res=>{console.warn(JSON.stringify(res))})
-        RDKShellApis.removeKeyIntercept({"keyCode": 175, "modifiers": [],"client": data.client }).then(res=>{console.warn(JSON.stringify(res))})
-        RDKShellApis.removeKeyIntercept({
-					"keyCode": 115,
-					"modifiers": [],
-					"client": data.client
-				}).then(res => {
-					console.warn(JSON.stringify(res))
+		    } else {
+				this.jumpToRoute("menu"); //method to exit the current app(if any) and route to home screen
+			}
+			return true
+		} else if (key.keyCode == Keymap.Inputs_Shortcut && !Router.isNavigating()) { //for inputs overlay
+			if (GLOBALS.topmostApp !== GLOBALS.selfClientName) {
+				if (Router.getActiveHash() === "tv-overlay/inputs") {
+					Router.reload();
+				} else {
+					Router.navigate("tv-overlay/inputs", false);
+				}
+			} else {
+				if (Router.getActiveHash() === "dtvplayer") {
+					Router.focusWidget('TvOverlays');
+					Router.getActiveWidget()._setState("OverlayInputScreen")
+				}
+			}
+			return true
+		} else if (key.keyCode == Keymap.Picture_Setting_Shortcut && !Router.isNavigating()) { //for video settings overlay
+			if (GLOBALS.topmostApp !== GLOBALS.selfClientName) {
+				if (Router.getActiveHash() === "tv-overlay/settings") {
+					Router.reload();
+				} else {
+					Router.navigate("tv-overlay/settings", false);
+				}
+			} else {
+				if (Router.getActiveHash() === "dtvplayer") {
+					Router.focusWidget('TvOverlays');
+					Router.getActiveWidget()._setState("OverlaySettingsScreen")
+				}
+			}
+			return true;
+		} else if (key.keyCode == Keymap.Settings_Shortcut && !Router.isNavigating()) {
+			if (GLOBALS.topmostApp === GLOBALS.selfClientName) { //launch settings overlay/page depending on the current route.
+				if (Router.getActiveHash() === "player" || Router.getActiveHash() === "dtvplayer" || Router.getActiveHash() === "usb/player") { //player supports settings overlay, so launch it as overlay
+					if (Router.getActiveWidget() && Router.getActiveWidget().__ref === "SettingsOverlay") { //currently focused on settings overlay, so hide it
+						Router.focusPage();
+					} else { //launch the settings overlay
+						Router.focusWidget('SettingsOverlay');
+					}
+				} else { //navigate to settings page for all other routes
+					Router.navigate("settings")
+				}
+			} else { //currently on some application
+				if (Router.getActiveHash() === "applauncher") { //if route is applauncher just focus the overlay widget
+					if (Router.getActiveWidget() && Router.getActiveWidget().__ref === "SettingsOverlay") { //currently focused on settings overlay, so hide it
+						Router.focusPage();
+					} else { //launch the settings overlay
+						Router.focusWidget('SettingsOverlay');
+					}
+				} else { //if on some other route while on an application, route to applauncher before launching the settings overlay
+					Router.navigate("applauncher");
+					Router.focusWidget('SettingsOverlay');
+				}
+			}
+			return true;
+		} else if (key.keyCode == Keymap.Guide_Shortcut && !Router.isNavigating()) {
+			this.jumpToRoute("epg"); //method to exit the current app(if any) and route to home screen
+			return true
+		} else if (key.keyCode == Keymap.Amazon && !Router.isNavigating()) {
+			this.launchFeaturedApp("Amazon")
+			return true
+		} else if (key.keyCode == Keymap.Youtube && !Router.isNavigating()) {
+			console.log("YouTube key pressed, calling launchFeaturedApp");
+			this.launchFeaturedApp("YouTube")
+			return true
+		} else if (key.keyCode == Keymap.Netflix && !Router.isNavigating()) { //launchLocation mapping is in launchApp method in AppApi.js
+			this.launchFeaturedApp("Netflix")
+			return true
+		} else if (key.keyCode == Keymap.AppCarousel && !Router.isNavigating()) {
+			if (GLOBALS.topmostApp === GLOBALS.selfClientName) { // if resident app is on focus
+				if (Router.getActiveHash() === "menu") {
+					return true;
+				} else if (Router.getActiveWidget() && Router.getActiveWidget().__ref === "AppCarousel") { //currently focused on appcarousel, so hide it
+					Router.focusPage();
+				} else { //launch the app carousel
+					Router.focusWidget("AppCarousel")
+				}
+			} else { //currently on some application
+				if (Router.getActiveHash() === "applauncher") { //if route is applauncher just focus the overlay widget
+					if (Router.getActiveWidget() && Router.getActiveWidget().__ref === "AppCarousel") { //currently focused on settings overlay, so hide it
+						Router.focusPage();
+					} else { //launch the settings overlay
+						Router.focusWidget('AppCarousel');
+					}
+				} else { //if on some other route while on an application, route to applauncher before launching the settings overlay
+					Router.navigate("applauncher");
+					Router.focusWidget('AppCarousel');
+				}
+			}
+			return true
+		} else if (key.keyCode == Keymap.Power) {
+			// Remote power key and keyboard F1 key used for STANDBY and POWER_ON
+			return this._powerKeyPressed()
+		} else if (key.keyCode === Keymap.AudioVolumeMute && !Router.isNavigating()) {
+			if (GLOBALS.topmostApp === GLOBALS.selfclientAppName) {
+				this.tag("Volume").onVolumeMute();
+			} else {
+				this.LOG("muting on some app")
+				this.tag("Volume").onVolumeMute();
+			}
+			return true
+		} else if (key.keyCode == Keymap.AudioVolumeUp && !Router.isNavigating()) {
+			if (GLOBALS.topmostApp === GLOBALS.selfclientAppName) {
+				this.tag("Volume").onVolumeKeyUp();
+			} else {
+				this.LOG("increasing volume on some app")
+				this.tag("Volume").onVolumeKeyUp();
+			}
+			return true
+		} else if (key.keyCode == Keymap.AudioVolumeDown && !Router.isNavigating()) {
+			if (GLOBALS.topmostApp === GLOBALS.selfclientAppName) {
+				this.tag("Volume").onVolumeKeyDown();
+			} else {
+				this.LOG("decreasing volume on some app")
+				this.tag("Volume").onVolumeKeyDown();
+			}
+			return true
+		} else {
+			return false
+		}
+	}
+
+	AvDecodernotificationcall() {
+		thunder.on('org.rdk.DeviceDiagnostics', 'onAVDecoderStatusChanged', notification => {
+			this.LOG(new Date().toISOString() + "AvDecoderStatusNotification: " + JSON.stringify(notification))
+		})
+	}
+
+	userInactivity() {
+		PersistentStoreApi.get().getValue('ScreenSaverTime', 'timerValue').then(result => {
+			// check if result has value property and if it is not undefined^M
+			if (result && result.value && result.value !== undefined && result.value !== "Off") {
+				this.LOG("App PersistentStoreApi screensaver timer value is: " + JSON.stringify(result.value));
+				appApi.enableInactivityReporting(true).then(() => {
+					appApi.setInactivityInterval(result.value).then(() => {
+						this.userInactivity = thunder.on('org.rdk.RDKWindowManager', 'onUserInactivity', notification => {
+							this.LOG("UserInactivityStatusNotification: " + JSON.stringify(notification))
+							appApi.getAvCodeStatus().then(result => {
+								this.LOG("Avdecoder" + JSON.stringify(result.avDecoderStatus));
+								if ((result.avDecoderStatus === "IDLE" || result.avDecoderStatus === "PAUSE") && GLOBALS.topmostApp === "") {
+									this.$hideImage(1);
+								}
+							})
+						})
+					})
+				});
+			} else {
+				this.WARN("App PersistentStoreApi screensaver timer value is not set or is Off.")
+				appApi.enableInactivityReporting(false).then(() => {
+					this.userInactivity.dispose();
 				})
-      }
-      if ((GLOBALS.topmostApp === data.client)
-        && (GLOBALS.selfClientName === "ResidentApp"|| GLOBALS.selfClientName === "FireboltMainApp-refui") && GLOBALS.Miracastclientdevicedetails.state !== "PLAYING") {
-        appApi.launchResidentApp(GLOBALS.selfClientName, GLOBALS.selfClientName).then(() => {
-          AlexaApi.get().reportApplicationState("menu", true);
-        });
-      }
-    });
-    thunder.on('org.rdk.RDKShell', 'onLaunched', data => {
-      console.warn("[RDKSHELLEVT] onLaunched:", data);
-      if(GLOBALS.Miracastclientdevicedetails.mac !=null && GLOBALS.Miracastclientdevicedetails.name !=null)
-        {
-          miracast.stopRequest(GLOBALS.Miracastclientdevicedetails.mac,GLOBALS.Miracastclientdevicedetails.name,300)
-        }
-      if ((data.launchType === "activate") || (data.launchType === "resume")) {
-        // Change (Tracked TopMost) UI's visibility to false only for other apps.
-        if(data.client.startsWith('YouTube') )
-        {
-          RDKShellApis.addKeyIntercepts({"intercepts":[{"keys":[{"keyCode":173,"modifiers":[]},{"keyCode":174,"modifiers":[]},{"keyCode":175,"modifiers":[]}, {"keyCode": 115,"modifiers": []}],"client": data.client }]}).then(res=>{console.warn(JSON.stringify(res))})
-        }
-        if ((data.client != GLOBALS.selfClientName)
-          && ((GLOBALS.topmostApp === "ResidentApp")
-            || (GLOBALS.topmostApp === GLOBALS.selfClientName))) {
-          RDKShellApis.setVisibility(GLOBALS.selfClientName, false);
-        }
-        if (((GLOBALS.topmostApp != "ResidentApp")
-          || (GLOBALS.topmostApp != GLOBALS.selfClientName))
-          && (GLOBALS.topmostApp != data.client)) {
-          appApi.suspendPremiumApp(GLOBALS.topmostApp);
-        }
-        // Assuming launch is followed by moveToFront & setFocus
-        GLOBALS.topmostApp = data.client;
-        AlexaApi.get().reportApplicationState(data.client);
-      } else if (data.launchType === "suspend") {
-        // No need to handle this here when UI is in Firebolt compatible mode.
-        // It will be done at RefUI's 'foreground' event handler.
-        if(data.client.startsWith('YouTube'))
-        {
-          RDKShellApis.removeKeyIntercept({"keyCode": 173, "modifiers": [],"client": data.client }).then(res=>{console.warn(JSON.stringify(res))})
-          RDKShellApis.removeKeyIntercept({"keyCode": 174, "modifiers": [],"client": data.client }).then(res=>{console.warn(JSON.stringify(res))})
-          RDKShellApis.removeKeyIntercept({"keyCode": 175, "modifiers": [],"client": data.client }).then(res=>{console.warn(JSON.stringify(res))})
-          RDKShellApis.removeKeyIntercept({
-					"keyCode": 115,
-					"modifiers": [],
-					"client": data.client
-				}).then(res => {
-					console.warn(JSON.stringify(res))
+			}
+		}).catch(err => {
+			this.ERR("App PersistentStoreApi getValue error: " + JSON.stringify(err));
+			appApi.enableInactivityReporting(false).then(() => {
+				this.userInactivity.dispose();
+			})
+		});
+	}
+
+	$hideImage(alpha) {
+		if (alpha === 1) {
+			this.tag("Widgets").visible = false;
+			this.tag("Pages").visible = false;
+		} else {
+			this.tag("Widgets").visible = true;
+			this.tag("Pages").visible = true;
+		}
+		this.tag("VideoScreen").alpha = alpha;
+		// this.tag("ScreenSaver").alpha = alpha;
+	}
+	_init() {
+		let self = this;
+		this.inactivityEngineInitialized = false;
+		this.thunderListenerRegistered = false;
+		this.currentStage = null;
+		this.currentInterval = null;
+		self.appIdentifiers = {
+			"YouTubeTV": "n:4",
+			"YouTube": "n:3",
+			"Netflix": "n:1",
+			"Amazon Prime": "n:2",
+			"Amazon": "n:2",
+			"Prime": "n:2"
+		}
+
+		appApi.deviceType().then(result => {
+			this.LOG("App detected deviceType as:" + JSON.stringify(((result.devicetype != null) ? result.devicetype : "IpTv")));
+			GLOBALS.deviceType = ((result.devicetype != null) ? result.devicetype : "IpTv");
+			Storage.set("deviceType", ((result.devicetype != null) ? result.devicetype : "IpTv"));
+		});
+		appApi.getPluginStatus("org.rdk.DeviceDiagnostics").then(res => {
+			this.LOG("App DeviceDiagnostics state:" + JSON.stringify(res[0].state))
+			if (res[0].state === "activated") {
+				this.AvDecodernotificationcall();
+			}
+		})
+
+		appApi.getHDCPStatus().then(result => {
+			Storage.set("UICacheonDisplayConnectionChanged", result.isConnected);
+		})
+
+		if (GLOBALS.topmostApp !== "HDMI") { //to default to hdmi, if previous input was hdmi
+			GLOBALS.topmostApp = GLOBALS.selfClientName; //to set the application type to none
+		}
+		GLOBALS.LastvisitedRoute = Storage.get("lastVisitedRoute")
+		GLOBALS.Setup = Storage.get("setup")
+		Storage.set("lastVisitedRoute", "menu"); //setting to menu so that it will be always defaulted to #menu
+		GLOBALS.LastvisitedRoute = "menu";
+		NetworkManager.IsConnectedToInternet().then(result => {
+		if (result.connected)
+			GLOBALS.IsConnectedToInternet = true;
+		else
+			GLOBALS.IsConnectedToInternet = false;
+		});
+		appApi.enableDisplaySettings().then(res => {
+			this.LOG("results : " + JSON.stringify(res))
+		}).catch(err => {
+			this.ERR("error while enabling displaysettings:" + JSON.stringify(err));
+		})
+
+		thunder.on('Controller.1', 'all', noti => {
+			this.LOG("App controller notification:" + JSON.stringify(noti))
+			if (noti.callsign === "org.rdk.HdmiCecSource") {
+				this.SubscribeToHdmiCecSourcevent(noti.data.state, self.appIdentifiers)
+			}
+			if (noti.callsign === "org.rdk.MiracastPlayer") {
+				if (noti.data.state === "activated") {
+					this.LOG("subscribing the events for player")
+					this.SubscribeToMiracastPlayer()
+				}
+			}
+			if (noti.callsign === "org.rdk.MiracastService") {
+				if (noti.data.state === "activated") {
+					this.LOG("subscribing the events for Service")
+					this.SubscribeToMiracastService()
+				}
+			}
+			if (noti.callsign === "org.rdk.NetworkManager") {
+				if (noti.data.state === "activated") {
+					this.SubscribeToNetworkManager()
+				}
+			}
+			if (noti.callsign === "org.rdk.PowerManager") {
+				if (noti.data.state === "activated") {
+					this.subscribeToPowerChangeNotifications()
+				}
+			}
+			if( noti.callsign === "org.rdk.AppManager")	{
+				if(noti.data.state === "activated")	{
+					this._SubscribeToAppManagerNotifications();
+				}
+			}
+		})
+
+		//video info change events begin here---------------------
+		/********************   RDKUI-341 CHANGES - DEEP SLEEP/LIGHT SLEEP **************************/
+		this._subscribeToControlNotifications()
+		let cachedPowerState = Storage.get(SLEEP_STATE);
+		this.LOG("cached power state" + JSON.stringify(cachedPowerState))
+		this.LOG(typeof cachedPowerState)
+		if (cachedPowerState) {
+			appApi.getWakeupReason().then(result => {
+				if (result.wakeupReason !== 'WAKEUP_REASON_UNKNOWN') {
+					cachedPowerState = PowerState.POWER_STATE_ON;
+				}
+			})
+			appApi.setPowerState(cachedPowerState).then(result => {
+				if (result) {
+					this.LOG("successfully set powerstate to: " + JSON.stringify(cachedPowerState))
+				}
+			})
+		}
+		appApi.getPluginStatus('org.rdk.PowerManager').then(result => {
+			if (result && result.length > 0 && result[0].state === "activated") {
+				console.log("org.rdk.PowerManager is already activated");
+				this.subscribeToPowerChangeNotifications()
+				this._getPowerStatebeforeReboot();
+				this._setWakeupSourceConfig();
+			}
+		})
+		appApi.getPluginStatus('org.rdk.NetworkManager').then(result => {
+			if (result[0].state === "activated") {
+				this.SubscribeToNetworkManager()
+			}
+		})
+		appApi.getPluginStatus('org.rdk.MiracastPlayer').then(result => {
+			if (result[0].state === "activated") {
+				this.SubscribeToMiracastPlayer()
+			} else {
+				miracast.activatePlayer().then((res) => {
+					this.LOG("activating the miracst player from app.js " + JSON.stringify(res))
+				}).catch((err) => this.ERR(JSON.stringify(err)))
+			}
+		})
+		appApi.getPluginStatus('org.rdk.MiracastService').then(result => {
+			if (result[0].state === "activated") {
+				miracast.getEnable().then((res) => {
+					if (!res.enabled) {
+						miracast.setEnable(true)
+					}
 				})
-        }
-        if ((GLOBALS.topmostApp === data.client)
-          && (GLOBALS.selfClientName === "ResidentApp") && GLOBALS.Miracastclientdevicedetails.state !== "PLAYING") {
-          appApi.launchResidentApp(GLOBALS.selfClientName, GLOBALS.selfClientName).then(() => {
-            AlexaApi.get().reportApplicationState("menu", true);
-          });
-        }
-      }
-    });
-    thunder.on('org.rdk.RDKShell', 'onSuspended', data => {
-      console.warn("[RDKSHELLEVT] onSuspended:", data);
-      // No need to handle this here when UI is in Firebolt compatible mode.
-      if(data.client.startsWith('YouTube'))
-      {
-        RDKShellApis.removeKeyIntercept({"keyCode": 173, "modifiers": [],"client": data.client }).then(res=>{console.warn(JSON.stringify(res))})
-        RDKShellApis.removeKeyIntercept({"keyCode": 174, "modifiers": [],"client": data.client }).then(res=>{console.warn(JSON.stringify(res))})
-        RDKShellApis.removeKeyIntercept({"keyCode": 175, "modifiers": [],"client": data.client }).then(res=>{console.warn(JSON.stringify(res))})
-        RDKShellApis.removeKeyIntercept({
-					"keyCode": 115,
-					"modifiers": [],
-					"client": data.client
-				}).then(res => {
-					console.warn(JSON.stringify(res))
+				this.SubscribeToMiracastService()
+			} else {
+				miracast.activateService().then((res) => {
+					miracast.getEnable().then(async (res) => {
+						if (!res.enabled) {
+							await miracast.setEnable(true)
+						}
+					})
+					this.LOG("activating the miracst Service from app.js " + JSON.stringify(res))
+				}).catch((err) => this.ERR(JSON.stringify(err)))
+			}
+		})
+		/********************   RDKUI-303 - PAGE VISIBILITY API **************************/
+
+		// Setup asynchronously so initialization is not blocked
+		this._setupHdmiCecSource();
+
+		this._subscribeToIOPortNotifications();
+		this._updateLanguageToDefault();
+		this._activatePlugin(
+			"org.rdk.AppPackageManager",
+			"AppPackageManager",
+			() => packageManager.activate()
+		);
+		this._activatePlugin(
+			"org.rdk.AppManager",
+			"AppManager",
+			() => AppManager.get().activate()
+		);
+
+		this._activatePlugin(
+			"org.rdk.RDKWindowManager",
+			"RDKWindowManager",
+			() => RDKWindowManager.get().activate(),
+			() => this._SubscribeToRDKWindowManagerNotifications()
+		);
+
+		this._activatePlugin(
+			"org.rdk.RuntimeManager",
+			"RuntimeManager",
+			() => RuntimeManager.get().activate(),
+			() => this._SubscribeToRuntimeManagerNotifications()
+		);
+		this._SubscribeToAppManagerNotifications();
+		this._SubscribeToRDKWindowManagerNotifications();
+		this._SubscribeToRuntimeManagerNotifications();
+		DIALManager.get().start().catch(err => {
+			console.error(`DIALManager.start() failed: ${err}`);
+		});
+	}
+
+	async _setupHdmiCecSource() {
+		try {
+			const result = await appApi.getPluginStatus(
+				'org.rdk.HdmiCecSource'
+			);
+
+			if (result[0].state !== "activated") {
+				await cecApi.activate();
+			}
+
+			// Subscribe after activation to avoid losing listeners
+			this.SubscribeToHdmiCecSourcevent(
+				"activated",
+				this.appIdentifiers
+			);
+
+			setTimeout(async () => {
+				try {
+					const friendlyName = (await appApi.getFriendlyName()).friendlyName;
+					const osdName = (await cecApi.getOSDName()).name;
+
+					if (friendlyName !== osdName) {
+						await cecApi.setOSDName(friendlyName);
+					}
+				} catch (err) {
+					this.ERR("HdmiCecSource OSD name sync Error: " + JSON.stringify(err));
+				}
+			}, 5000);
+
+			const status = await cecApi.getActiveSourceStatus();
+			Storage.set("UICacheCECActiveSourceStatus", status);
+		} catch (err) {
+			this.ERR("HdmiCecSource setup Error: " + JSON.stringify(err));
+		}
+	}
+
+	_startMaintenanceRebootPolling() {
+		if (this.maintenanceRebootIntervalTimer) return;
+
+		this.maintenanceRebootIntervalTimer = setInterval(async () => {
+			await SysSrvApi.getFirmwareUpdateState().then(async res => {
+				let percent = {};
+				if (res.success && res.firmwareUpdateState === FWUpdateState.FWUpdateStateDownloading) {
+					await SysSrvApi.getFirmwareDownloadPercent().then(p => { percent = p; });
+				} else {
+					percent = { downloadPercent: 100 };
+				}
+				const downloadPercent = percent?.downloadPercent;
+				const firmwareStateKey = `${res.firmwareUpdateState ?? 'unknown'}:${downloadPercent ?? 'n/a'}`;
+				if (this._lastFirmwareStateLog !== firmwareStateKey) {
+					this.LOG("App init FirmwareUpdateState: " + SysSrvApi.getFirmwareUpdateStateString(res.firmwareUpdateState)
+						+ ", dwnld %: " + JSON.stringify(downloadPercent) + ", IsCriticalMaintenance="
+						+ GLOBALS.maintenanceIsCriticalMaintenance + ", IsRebootPending=" + GLOBALS.maintenanceIsRebootPending);
+					this._lastFirmwareStateLog = firmwareStateKey;
+				}
+				// MaintenanceManager sets isCriticalMaintenance/isRebootPending late in the cycle without
+				// emitting a new status event, so the cached flags can be stale; refresh before gating.
+				if (res.success && res.firmwareUpdateState === FWUpdateState.FWUpdateStatePreparingReboot) {
+					await MaintMgrApi.getMaintenanceActivityStatus().then(maintRes => {
+						if (maintRes?.success) {
+							GLOBALS.maintenanceIsCriticalMaintenance = Boolean(maintRes.isCriticalMaintenance);
+							GLOBALS.maintenanceIsRebootPending = Boolean(maintRes.isRebootPending);
+						}
+					}).catch(err => {
+						this.ERR("App init getMaintenanceActivityStatus error: " + JSON.stringify(err));
+					});
+				}
+				if (res.success &&
+					res.firmwareUpdateState === FWUpdateState.FWUpdateStatePreparingReboot &&
+					(!GLOBALS.maintenanceIsRebootPending || !GLOBALS.maintenanceIsCriticalMaintenance)) {
+					const skipKey = `prepareRebootGate:${GLOBALS.maintenanceIsCriticalMaintenance}:${GLOBALS.maintenanceIsRebootPending}`;
+					if (this._lastPrepareRebootGateLog !== skipKey) {
+						this.LOG("App init Skip reboot: firmware update is Preparing to Reboot but IsCriticalMaintenance=" + GLOBALS.maintenanceIsCriticalMaintenance + " IsRebootPending=" + GLOBALS.maintenanceIsRebootPending);
+						this._lastPrepareRebootGateLog = skipKey;
+					}
+				}
+				if (res.success &&
+					res.firmwareUpdateState === FWUpdateState.FWUpdateStatePreparingReboot &&
+					GLOBALS.maintenanceIsRebootPending && GLOBALS.maintenanceIsCriticalMaintenance) {
+					if (this.maintenanceRebootIntervalTimer) {
+						clearInterval(this.maintenanceRebootIntervalTimer);
+						this.maintenanceRebootIntervalTimer = null;
+						this.LOG("App init Cleared maintenanceRebootIntervalTimer to avoid duplicate reboot handling.");
+					}
+					if (this._maintenanceRebootScheduled) return;
+					this._maintenanceRebootScheduled = true;
+					this.LOG("App init Rebooting device to complete the maintenance update.")
+					// Make this app in foreground to show the reboot screen.
+					let timeoutMs = 100;
+					if (GLOBALS.topmostApp !== GLOBALS.selfClientName) {
+						timeoutMs = 6000;
+						this.LOG("App init Exiting topmost app " + GLOBALS.topmostApp + ", UI to foreground for reboot.")
+					}
+					const navigateToRebootWhenIdle = () => {
+						if (Router.isNavigating()) {
+							setTimeout(navigateToRebootWhenIdle, 100);
+							return;
+						}
+						this.jumpToRoute('settings/advanced/device/reboot');
+					};
+					setTimeout(navigateToRebootWhenIdle, timeoutMs);
+				}
+				if ((res.firmwareUpdateState === FWUpdateState.FWUpdateStateOnHoldForOptOut) ||
+					(res.firmwareUpdateState === FWUpdateState.FWUpdateStateUpgradeNotRequired)) {
+					if (this.maintenanceRebootIntervalTimer) {
+						clearInterval(this.maintenanceRebootIntervalTimer);
+						this.maintenanceRebootIntervalTimer = null;
+						this.LOG("App init Cleared maintenanceRebootIntervalTimer due to firmware update on hold or upgrade not required.");
+					}
+				}
+			});
+		}, 3000);
+	}
+
+	async startMaintenanceHandling() {
+		this._lastMaintenanceNotificationState = this._lastMaintenanceNotificationState ?? null;
+		this._lastMaintenanceStatusLog = this._lastMaintenanceStatusLog ?? null;
+		this._lastFirmwareStateLog = this._lastFirmwareStateLog ?? null;
+		this._lastPrepareRebootGateLog = this._lastPrepareRebootGateLog ?? null;
+
+		// Note: this is of global scope and will be effect on all pages.
+		if (!this.onMaintenanceStatusChangeCB) {
+			this.onMaintenanceStatusChangeCB = MaintMgrApi.on('onMaintenanceStatusChange', notification => {
+				const nextState = notification && notification.maintenanceStatus;
+				if (this._lastMaintenanceNotificationState !== nextState) {
+					this.LOG("App Init onMaintenanceStatusChange: " + JSON.stringify(notification));
+					this._lastMaintenanceNotificationState = nextState;
+				}
+				// The event payload may omit these fields; only overwrite cached values when present.
+				if (notification && typeof notification.isCriticalMaintenance === 'boolean') {
+					GLOBALS.maintenanceIsCriticalMaintenance = notification.isCriticalMaintenance;
+				}
+				if (notification && typeof notification.isRebootPending === 'boolean') {
+					GLOBALS.maintenanceIsRebootPending = notification.isRebootPending;
+				}
+				if (isMaintenanceActive(nextState)) {
+					MaintMgrApi.getMaintenanceActivityStatus().then(res => {
+						const maintenanceStatus = res && res.maintenanceStatus;
+						if (this._lastMaintenanceStatusLog !== maintenanceStatus) {
+							this.LOG("App init MaintenanceActivityStatus: " + JSON.stringify(res));
+							this._lastMaintenanceStatusLog = maintenanceStatus;
+						}
+						if (res?.success) {
+							GLOBALS.maintenanceIsCriticalMaintenance = Boolean(res.isCriticalMaintenance);
+							GLOBALS.maintenanceIsRebootPending = Boolean(res.isRebootPending);
+							if (isMaintenanceActive(maintenanceStatus)) {
+								this._startMaintenanceRebootPolling();
+							}
+						}
+					});
+				}
+			});
+		}
+
+		await MaintMgrApi.getMaintenanceActivityStatus().then(async res => {
+			const maintenanceStatus = res && res?.maintenanceStatus;
+			if (this._lastMaintenanceStatusLog !== maintenanceStatus) {
+				this.LOG("App init MaintenanceActivityStatus: " + JSON.stringify(res));
+				this._lastMaintenanceStatusLog = maintenanceStatus;
+			}
+			if (res?.success && isMaintenanceActive(maintenanceStatus)) {
+				GLOBALS.maintenanceIsCriticalMaintenance = Boolean(res.isCriticalMaintenance);
+				GLOBALS.maintenanceIsRebootPending = Boolean(res.isRebootPending);
+				await MaintMgrApi.getMaintenanceStartTime().then(res => {
+					if (res?.startTime !== this._lastMaintenanceStartTime) {
+						this.LOG("App init MaintenanceStartTime: " + JSON.stringify(res));
+						this._lastMaintenanceStartTime = res?.startTime;
+					}
+				});
+				this._startMaintenanceRebootPolling();
+			}
+		});
+	}
+
+	SubscribeToNetworkManager() {
+		thunder.on('org.rdk.NetworkManager', 'onInternetStatusChange', data => {
+			if (data.status === "FULLY_CONNECTED") {
+				GLOBALS.IsConnectedToInternet = true
+			}
+			else {
+				GLOBALS.IsConnectedToInternet = false
+			}
+			this.WARN("onInternetStatusChange:", data);
+		});
+	}
+
+	SubscribeToMiracastService() {
+		thunder.on('org.rdk.MiracastService.1', 'onClientConnectionRequest', data => {
+			this.LOG('onClientConnectionRequest ' + JSON.stringify(data));
+			this.tag("MiracastNotification").notify(data)
+			if (GLOBALS.topmostApp === GLOBALS.selfClientName) {
+				Router.focusWidget("MiracastNotification")
+			} else {
+				Router.navigate("applauncher");
+				Router.focusWidget("MiracastNotification")
+			}
+		});
+		thunder.on('org.rdk.MiracastService.1', 'onLaunchRequest', data => {
+			miracast.playRequest(
+				data.device_parameters.source_dev_ip,
+				data.device_parameters.source_dev_mac,
+				data.device_parameters.source_dev_name,
+				data.device_parameters.sink_dev_ip,
+				0,
+				0,
+				1920,
+				1080,
+			)
+			this.LOG('onLaunchRequest ' + JSON.stringify(data));
+		});
+		thunder.on('org.rdk.MiracastService.1', 'onClientConnectionError', data => {
+			if (data.name === GLOBALS.Miracastclientdevicedetails.name) {
+				miracast.stopRequest(GLOBALS.Miracastclientdevicedetails.mac, GLOBALS.Miracastclientdevicedetails.name, 300)
+			}
+			if (GLOBALS.topmostApp === GLOBALS.selfClientName) {
+				this.tag("Fail").notify({
+					title: Language.translate("Miracast Status"),
+					msg: `${Language.translate("Reason Code :")}  ${data.error_code} ${Language.translate("Reason :")}${data.reason} `
 				})
-      }
-      if ((GLOBALS.topmostApp === data.client)
-        && (GLOBALS.selfClientName === "ResidentApp" || GLOBALS.selfClientName === "FireboltMainApp-refui") && GLOBALS.Miracastclientdevicedetails.state !== "PLAYING") {
-        appApi.launchResidentApp(GLOBALS.selfClientName, GLOBALS.selfClientName).then(() => {
-          AlexaApi.get().reportApplicationState("menu", true);
-        });
-      }
-    });
-    thunder.on('org.rdk.RDKShell', 'onWillDestroy', data => {
-      console.warn("[RDKSHELLEVT] onWillDestroy:", data);
-    });
-    thunder.on('org.rdk.RDKShell', 'onPluginSuspended', data => {
-      console.warn("[RDKSHELLEVT] onPluginSuspended:", data);
-      if(data.client.startsWith('YouTube'))
-      {
-        RDKShellApis.removeKeyIntercept({"keyCode": 173, "modifiers": [],"client": data.client }).then(res=>{console.warn(JSON.stringify(res))})
-        RDKShellApis.removeKeyIntercept({"keyCode": 174, "modifiers": [],"client": data.client }).then(res=>{console.warn(JSON.stringify(res))})
-        RDKShellApis.removeKeyIntercept({"keyCode": 175, "modifiers": [],"client": data.client }).then(res=>{console.warn(JSON.stringify(res))})
-        RDKShellApis.removeKeyIntercept({
-					"keyCode": 115,
-					"modifiers": [],
-					"client": data.client
-				}).then(res => {
-					console.warn(JSON.stringify(res))
+				Router.focusWidget("Fail")
+			} else {
+				Router.navigate("applauncher");
+				this.tag("Fail").notify({
+					title: Language.translate("Miracast Status"),
+					msg: `${Language.translate("Reason Code :")} ${data.error_code} ${Language.translate("Reason :")}${data.reason} `
 				})
-      }
-      if ((GLOBALS.topmostApp === data.client)
-        && (GLOBALS.selfClientName === "ResidentApp" || GLOBALS.selfClientName === "FireboltMainApp-refui") && GLOBALS.Miracastclientdevicedetails.state !== "PLAYING") {
-        appApi.launchResidentApp(GLOBALS.selfClientName, GLOBALS.selfClientName).then(() => {
-          AlexaApi.get().reportApplicationState("menu", true);
-        });
-      }
-    });
-    thunder.on('org.rdk.RDKShell', 'onBlur', data => {
-      console.warn("[RDKSHELLEVT] onBlur:", data);
-    });
-    thunder.on('org.rdk.RDKShell', 'onFocus', data => {
-      console.warn("[RDKSHELLEVT] onFocus:", data);
-    });
-  }
+				Router.focusWidget("Fail")
+			}
+			this.LOG('onClientConnectionError ' + JSON.stringify(data));
+		});
+	}
 
-  _subscribeToControlNotifications() {
-    thunder.on('org.rdk.tv.ControlSettings.1', 'videoFormatChanged', notification => {
-      console.log("videoFormatChangedNotification: ", JSON.stringify(notification))
-      if (Router.getActiveWidget() == this.widgets.videoinfochange) {
-        this.widgets.videoinfochange.update(" New videoFormat :  " + notification.currentVideoFormat, true)
-      }
-      else {
-        Router.focusWidget("VideoInfoChange")
-        this.widgets.videoinfochange.update(" New videoFormat :  " + notification.currentVideoFormat)
-      }
-    })
+	SubscribeToMiracastPlayer() {
+		thunder.on('org.rdk.MiracastPlayer.1', 'onStateChange', data => {
+			this.LOG('onStateChange ' + JSON.stringify(data));
+			GLOBALS.Miracastclientdevicedetails = data
+			if (data.state === "PLAYING") {
+				if (GLOBALS.topmostApp != GLOBALS.selfClientName) {
+					appApi.exitApp(GLOBALS.topmostApp).then(() => {
+						miracast.updatePlayerState(data.mac, data.state, data.reason_code, data.reason)
+						GLOBALS.topmostApp = "MiracastPlayer"
+					}).catch(err => {
+						this.ERR("exitapp err: " + JSON.stringify(err))
+					});
+				} else {
+					miracast.updatePlayerState(data.mac, data.state, data.reason_code, data.reason)
+					GLOBALS.topmostApp = "MiracastPlayer"
+				}
 
-    thunder.on('org.rdk.tv.ControlSettings.1', 'videoFrameRateChanged', notification => {
-      console.log("videoFrameRateChangedNotification: ", JSON.stringify(notification))
-      if (Router.getActiveWidget() == this.widgets.videoinfochange) {
-        this.widgets.videoinfochange.update(" New videoFrameRate :  " + notification.currentVideoFrameRate, true)
-      }
-      else {
-        Router.focusWidget("VideoInfoChange")
-        this.widgets.videoinfochange.update(" New videoFrameRate :  " + notification.currentVideoFrameRate)
-      }
-    })
+			}
+			if (data.state === "STOPPED") {
+				Router.navigate(GLOBALS.LastvisitedRoute);
+				if (data.reason_code != 200) {
+					this.tag("Fail").notify({
+						title: Language.translate("Miracast Status"),
+						msg: `${Language.translate("Reason Code :")} ${data.reason_code} ${Language.translate("Reason :")}${data.reason} `
+					})
+					Router.focusWidget("Fail")
+				}
+				miracast.updatePlayerState(data.mac, data.state, data.reason_code, data.reason)
+				GLOBALS.Miracastclientdevicedetails = {
+					mac: null,
+					name: null,
+					reason_code: null,
+					state: null
+				}
+				GLOBALS.topmostApp = GLOBALS.selfClientName
+			}
+		});
+	}
+	_SubscribeToRDKWindowManagerNotifications() {
+		thunder.on('org.rdk.RDKWindowManager', 'onConnected', data => {
+			this.LOG('RDKWindowManager onConnected	 ' + JSON.stringify(data));
+		});
+		thunder.on('org.rdk.RDKWindowManager', 'onDisconnected', async data => {
+			this.LOG('RDKWindowManager onDisconnected ' + JSON.stringify(data));
+		});
+		thunder.on('org.rdk.RDKWindowManager', 'onReady', data => {
+			this.LOG('RDKWindowManager onReady ' + JSON.stringify(data));
+		});
+		thunder.on('org.rdk.RDKWindowManager', 'onUserInactivity', data => {
+			this.LOG('RDKWindowManager onUserInactivity ' + JSON.stringify(data));
+		});
+		thunder.on('org.rdk.RDKWindowManager', 'onBlur', data => {
+			this.LOG('RDKWindowManager onBlur ' + JSON.stringify(data));
+		});
+		thunder.on('org.rdk.RDKWindowManager', 'onVisible', data => {
+			this.LOG('RDKWindowManager onVisible ' + JSON.stringify(data));
+		});
+		thunder.on('org.rdk.RDKWindowManager', 'onHidden', data => {
+			this.LOG('RDKWindowManager onHidden ' + JSON.stringify(data));
+		});
+	}
+	_SubscribeToRuntimeManagerNotifications() {
+		thunder.on(RuntimeManager.callsign, 'onStarted', data => {
+			this.LOG('onStarted ' + JSON.stringify(data));
+		});
+		thunder.on(RuntimeManager.callsign, 'onTerminated', data => {
+			this.LOG('onTerminated ' + JSON.stringify(data));
+		});
+		thunder.on(RuntimeManager.callsign, 'onFailure', data => {
+			this.LOG('onFailure ' + JSON.stringify(data));
+		});
+		thunder.on(RuntimeManager.callsign, 'onStateChanged', data => {
+			this.LOG('onStateChanged ' + JSON.stringify(data));
+		});
+	}
+	_SubscribeToAppManagerNotifications() {
+		AppController.get().subscribe(thunder);
+	}
+	_subscribeToControlNotifications() {
+		thunder.on('org.rdk.tv.ControlSettings.1', 'videoFormatChanged', notification => {
+			this.LOG("videoFormatChangedNotification: " + JSON.stringify(notification))
+			if (Router.getActiveWidget() == this.widgets.videoinfochange) {
+				this.widgets.videoinfochange.update(" New videoFormat :  " + notification.currentVideoFormat, true)
+			} else {
+				Router.focusWidget("VideoInfoChange")
+				this.widgets.videoinfochange.update(" New videoFormat :  " + notification.currentVideoFormat)
+			}
+		})
 
-    thunder.on('org.rdk.tv.ControlSettings.1', 'videoResolutionChanged', notification => {
-      console.log("videoResolutionChangedNotification: ", JSON.stringify(notification))
-      if (Router.getActiveWidget() == this.widgets.videoinfochange) {
-        this.widgets.videoinfochange.update(" New video resolution :  " + notification.currentVideoFormat, true)
-      }
-      else {
-        Router.focusWidget("VideoInfoChange")
-        this.widgets.videoinfochange.update(" New video resolution :  " + notification.currentVideoFormat)
-      }
-    })
+		thunder.on('org.rdk.tv.ControlSettings.1', 'videoFrameRateChanged', notification => {
+			this.LOG("videoFrameRateChangedNotification: " + JSON.stringify(notification))
+			if (Router.getActiveWidget() == this.widgets.videoinfochange) {
+				this.widgets.videoinfochange.update(" New videoFrameRate :  " + notification.currentVideoFrameRate, true)
+			} else {
+				Router.focusWidget("VideoInfoChange")
+				this.widgets.videoinfochange.update(" New videoFrameRate :  " + notification.currentVideoFrameRate)
+			}
+		})
 
-    thunder.on('Controller', 'statechange', notification => {
-      // get plugin status
-      console.warn("Controller statechange Notification : " + JSON.stringify(notification))
-      if (notification && (notification.callsign.startsWith("YouTube") || notification.callsign === 'Amazon' || notification.callsign === 'LightningApp' || notification.callsign === 'HtmlApp' || notification.callsign === 'Netflix') && (notification.state == 'Deactivation' || notification.state == 'Deactivated')) {
-        console.log(`${notification.callsign} status = ${notification.state}`)
-        console.log(">>notification.callsign: ", notification.callsign, " applicationType: ", GLOBALS.topmostApp);
-        if (Router.getActiveHash().startsWith("tv-overlay") || Router.getActiveHash().startsWith("overlay") || Router.getActiveHash().startsWith("applauncher")) { //navigate to last visited route when exiting from any app
-          console.log("navigating to lastVisitedRoute")
-          Router.navigate((GLOBALS.LastvisitedRoute));
-        }
-        if (notification.callsign === GLOBALS.topmostApp) { //only launch residentApp iff notification is from currentApp
-          console.log(notification.callsign + " is in: " + notification.state + " state, and application type in Storage is still: " + GLOBALS.topmostApp + " calling launchResidentApp")
-          appApi.launchResidentApp(GLOBALS.selfClientName, GLOBALS.selfClientName).then(() => {
-            AlexaApi.get().reportApplicationState("menu", true);
-          });
-        }
-      }
-      if (notification && (notification.callsign === 'org.rdk.HdmiCecSource' && notification.state === 'Activated')) {
-        this.advanceScreen = Router.activePage()
-        if (typeof this.advanceScreen.performOTPAction === 'function') {
-          console.log('otp action')
-          this.advanceScreen.performOTPAction()
-        }
-      }
+		thunder.on('org.rdk.tv.ControlSettings.1', 'videoResolutionChanged', notification => {
+			this.LOG("videoResolutionChangedNotification: " + JSON.stringify(notification))
+			if (Router.getActiveWidget() == this.widgets.videoinfochange) {
+				this.widgets.videoinfochange.update(" New video resolution :  " + notification.currentVideoFormat, true)
+			} else {
+				Router.focusWidget("VideoInfoChange")
+				this.widgets.videoinfochange.update(" New video resolution :  " + notification.currentVideoFormat)
+			}
+		})
 
-      if (notification && (notification.callsign.startsWith("YouTube") || notification.callsign === 'Amazon' || notification.callsign === 'LightningApp' || notification.callsign === 'HtmlApp' || notification.callsign === 'Netflix') && notification.state == 'Activated') {
-        GLOBALS.topmostApp = notification.callsign; //required in case app launch happens using curl command.
-        if (notification.callsign === 'Netflix') {
-          appApi.getNetflixESN()
-            .then(res => {
-              Storage.set('Netflix_ESN', res)
-            })
-          thunder.on('Netflix', 'notifyeventchange', notification => {
-            console.log(`NETFLIX : notifyEventChange notification = `, JSON.stringify(notification));
-            if (notification.EventName === "rendered") {
-              Router.navigate('menu')
-              if (Storage.get("NFRStatus")) {
-                thunder.call("Netflix.1", "nfrstatus", { "params": "enable" }).then(nr => {
-                  console.log(`Netflix : nfr enable results in ${nr}`)
-                }).catch(nerr => {
-                  console.error(`Netflix : error while updating nfrstatus ${nerr}`)
-                })
-              } else {
-                thunder.call("Netflix.1", "nfrstatus", { "params": "disable" }).then(nr => {
-                  console.log(`Netflix : nfr disable results in ${nr}`)
-                }).catch(nerr => {
-                  console.error(`Netflix : error while updating nfrstatus ${nerr}`)
-                })
-              }
+		thunder.on('Controller', 'statechange', notification => {
+			// get plugin status
+			this.WARN("Controller statechange Notification : " + JSON.stringify(notification))
+			if (notification && (notification.callsign === 'org.rdk.HdmiCecSource' && notification.state === 'Activated')) {
+				this.advanceScreen = Router.activePage()
+				if (this.advanceScreen && typeof this.advanceScreen.performOTPAction === 'function') {
+					this.LOG('otp action')
+					this.advanceScreen.performOTPAction()
+				}
+			}
+		});
+	}
+	_subscribeToIOPortNotifications() {
+		//UNPLUG/PLUG HDMI
+		let self = this;
+		thunder.on("org.rdk.HdcpProfile", "onDisplayConnectionChanged", notification => {
+			GLOBALS.previousapp_onActiveSourceStatusUpdated = null
+			this.LOG(new Date().toISOString() + " onDisplayConnectionChanged " + JSON.stringify(notification.HDCPStatus))
+			let temp = notification.HDCPStatus
+			if (!Storage.get("ResolutionChangeInProgress") && (temp.isConnected != Storage.get("UICacheonDisplayConnectionChanged"))) {
+				if (temp.isConnected) {
+					let currentApp = GLOBALS.topmostApp
+					if (GLOBALS.previousapp_onDisplayConnectionChanged !== null) {
+						currentApp = GLOBALS.previousapp_onDisplayConnectionChanged
+					}
+					if (currentApp === GLOBALS._selfclientAppName && GLOBALS.Setup) {
+						Router.navigate(GLOBALS.LastvisitedRoute);
+					}
+				} else {
+					Storage.set("lastVisitedRoute", Router.getActiveHash())
+					GLOBALS.LastvisitedRoute = Router.getActiveHash()
+				}
+				Storage.set("UICacheonDisplayConnectionChanged", temp.isConnected)
+			} else {
+				this.WARN("App HdcpProfile onDisplayConnectionChanged discarding.");
+				this.LOG("App HdcpProfile ResolutionChangeInProgress: " + JSON.stringify(Storage.get("ResolutionChangeInProgress")) + " UICacheonDisplayConnectionChanged: " + JSON.stringify(Storage.get("UICacheonDisplayConnectionChanged")));
+			}
+		})
+	}
 
-             RDKShellApis.setVisibility(GLOBALS.selfClientName, false);
-            }
-            if (notification.EventName === "requestsuspend") {
-              this.deactivateChildApp('Netflix')
-            }
-            if (notification.EventName === "updated") {
-              console.log(`Netflix : xxxxxxxxxxxxxxxxxx Updated Event Trigger xxxxxxxxxxxxxxxxxxxx`)
-              appApi.getNetflixESN()
-                .then(res => {
-                  Storage.set('Netflix_ESN', res)
-                })
-            }
-          })
-        } else {
-          RDKShellApis.setFocus(notification.callsign) //required in case app launch happens using curl command.
-        }
-      }
-    });
-  }
+	SubscribeToHdmiCecSourcevent(state, appIdentifiers) {
+		switch (state) {
+			case "activated":
+				this.LOG("Subscribing HdmiCecSource events");
 
-  _subscribeToIOPortNotifications() {
-    //UNPLUG/PLUG HDMI
-    let self = this;
-    thunder.on("org.rdk.HdcpProfile", "onDisplayConnectionChanged", notification => {
-      GLOBALS.previousapp_onActiveSourceStatusUpdated=null
-      console.log(new Date().toISOString() + " onDisplayConnectionChanged " + notification.HDCPStatus)
-      let temp = notification.HDCPStatus
-      if (!Storage.get("ResolutionChangeInProgress") && (temp.isConnected != Storage.get("UICacheonDisplayConnectionChanged"))) {
-        if (temp.isConnected) {
-          let currentApp = GLOBALS.topmostApp
-          if(GLOBALS.previousapp_onDisplayConnectionChanged !== null) {
-                currentApp=GLOBALS.previousapp_onDisplayConnectionChanged
-              }
-          if(currentApp === "ResidentApp" && GLOBALS.Setup) {
-            Router.navigate(GLOBALS.LastvisitedRoute);
-          }
-          let launchLocation = Storage.get(currentApp + "LaunchLocation")
-          console.log("App HdcpProfile onDisplayConnectionChanged current app is:"  + currentApp)
-          let params = {
-            launchLocation: launchLocation,
-            appIdentifier: self.appIdentifiers[currentApp]
-          }
-          if (currentApp.startsWith("YouTube")||currentApp.startsWith("Netflix")) {
-            params["url"] = Storage.get(currentApp + "DefaultURL");
-            appApi.getPluginStatus(currentApp).then(result => {
-              const isAppSuspendedEnabled = Settings.get("platform", "enableAppSuspended");
-              const expectedState = isAppSuspendedEnabled ? ["hibernated", "suspended"] : ["deactivated"];
-                if (expectedState.includes(result[0].state)) {
-                 appApi.launchApp(currentApp, params)
-                 .then(()=>GLOBALS.previousapp_onDisplayConnectionChanged=null)
-                 .catch(err => {
-                  Router.navigate(GLOBALS.LastvisitedRoute)
-                 console.error(`Error in launching ${currentApp} : ` + JSON.stringify(err))
-                });
-              } else {
-                console.log("App HdcpProfile onDisplayConnectionChanged skipping; " + currentApp + " is already: " + JSON.stringify(result[0].state));
-              }
-            })
-          }
-        }
-        else {
-          let currentApp = GLOBALS.topmostApp
-          if (currentApp.startsWith("YouTube")||currentApp.startsWith("Netflix")) {
-            appApi.getPluginStatus(currentApp).then(result => {
-              if (result[0].state !== (Settings.get("platform", "enableAppSuspended") ? "suspended" : "deactivated")) {
-                appApi.exitApp(currentApp, true)
-                .then(()=>GLOBALS.previousapp_onDisplayConnectionChanged=currentApp)
-                .catch(err => {
-                  Router.navigate(GLOBALS.LastvisitedRoute)
-                 console.error(`Error in exit app ${currentApp} : ` + JSON.stringify(err))
-                });
-              } else {
-                console.log("App HdcpProfile onDsisplayConnectionChanged skipping; " + currentApp + " is already: ", JSON.stringify(result[0].state));
-              }
-            })
-          }
-          Storage.set("lastVisitedRoute",Router.getActiveHash())
-          GLOBALS.LastvisitedRoute= Router.getActiveHash()
-        }
-        Storage.set("UICacheonDisplayConnectionChanged", temp.isConnected)
-      } else {
-        console.warn("App HdcpProfile onDisplayConnectionChanged discarding.");
-        console.log("App HdcpProfile ResolutionChangeInProgress: " + Storage.get("ResolutionChangeInProgress") + " UICacheonDisplayConnectionChanged: " + Storage.get("UICacheonDisplayConnectionChanged"));
-      }
-    })
-  }
+				if (this.hdmiCecListenersAdded) {
+					this._registerHdmiCecEvents();
+					break;
+				}
+				this.hdmiCecListenersAdded = true;
 
-  SubscribeToHdmiCecSourcevent(state,appIdentifiers){
-    switch (state) {
-      case "activated":
-        this.onApplicationStateChanged=thunder.on("org.rdk.HdmiCecSource", "onActiveSourceStatusUpdated", notification => {
-          console.log(new Date().toISOString() + " onActiveSourceStatusUpdated "+ JSON.stringify(notification))
-          if (notification.status != Storage.get("UICacheCECActiveSourceStatus")) {
-            if (notification.status) {
-              let currentApp = GLOBALS.topmostApp
-              if(GLOBALS.previousapp_onActiveSourceStatusUpdated !== null) {
-                currentApp=GLOBALS.previousapp_onActiveSourceStatusUpdated
-              }
-              if(currentApp === "ResidentApp" && GLOBALS.Setup) {
-                Router.navigate(GLOBALS.LastvisitedRoute);
-              }
-              let launchLocation = Storage.get(currentApp + "LaunchLocation")
-              console.log("current app is " + JSON.stringify(currentApp))
-              let params = {
-                launchLocation: launchLocation,
-                appIdentifier: appIdentifiers[currentApp]
-              }
-              if (currentApp.startsWith("YouTube")||currentApp.startsWith("Netflix")) {
-                params["url"] = Storage.get(currentApp + "DefaultURL");
-                appApi.getPluginStatus(currentApp).then(result => {
-                  const isAppSuspendedEnabled = Settings.get("platform", "enableAppSuspended");
-                  const expectedState = isAppSuspendedEnabled ? ["hibernated", "suspended"] : ["deactivated"];
-                  if (expectedState.includes(result[0].state)) {
-                    appApi.launchApp(currentApp, params)
-                    .then(()=>GLOBALS.previousapp_onActiveSourceStatusUpdated=null)
-                    .catch(err => {
-                      Router.navigate(GLOBALS.LastvisitedRoute)
-                      console.error(`Error in launching ${currentApp} : ` + JSON.stringify(err))
-                    });
-                  } else {
-                    console.log("App HdmiCecSource onActiveSourceStatusUpdated skipping; " + currentApp + " is already:" + JSON.stringify(result[0].state));
-                  }
-                })
-              }
-            }
-            else {
-              let currentApp = GLOBALS.topmostApp
-              if (currentApp.startsWith("YouTube")||currentApp.startsWith("Netflix")) {
-                appApi.getPluginStatus(currentApp).then(result => {
-                  if (result[0].state !== (Settings.get("platform", "enableAppSuspended") ? "suspended" : "deactivated")) {
-                    appApi.exitApp(currentApp, true)
-                    .then(()=>GLOBALS.previousapp_onActiveSourceStatusUpdated=currentApp)
-                    .catch(err => {
-                      Router.navigate(GLOBALS.LastvisitedRoute)
-                     console.error(`Error in launching ${currentApp} : ` + JSON.stringify(err))
-                    });
-                  } else {
-                    console.log("App HdmiCecSource onActiveSourceStatusUpdated skipping; " + currentApp + " is already:"+ JSON.stringify(result[0].state));
-                  }
-                })
-              }
-              Storage.set("lastVisitedRoute",Router.getActiveHash())
-              GLOBALS.LastvisitedRoute= Router.getActiveHash()
-            }
-            Storage.set("UICacheCECActiveSourceStatus", notification.status);
-            console.log("App HdmiCecSource onActiveSourceStatusUpdated UICacheCECActiveSourceStatus:"+ JSON.stringify(Storage.get("UICacheCECActiveSourceStatus")));
-          } else {
-            console.warn("App HdmiCecSource onActiveSourceStatusUpdated discarding.");
-          }
-        })
-          break;
-      case "deactivated":
-        this.onApplicationStateChanged.dispose()
-          break;
-  }
-  }
+				this.onApplicationStateChanged = thunder.on("org.rdk.HdmiCecSource", "onActiveSourceStatusUpdated", notification => {
+					this.LOG(new Date().toISOString() + " onActiveSourceStatusUpdated " + JSON.stringify(notification))
+					if (notification.status != Storage.get("UICacheCECActiveSourceStatus")) {
+						if (notification.status) {
+							let currentApp = GLOBALS.topmostApp
+							if (GLOBALS.previousapp_onActiveSourceStatusUpdated !== null) {
+								currentApp = GLOBALS.previousapp_onActiveSourceStatusUpdated
+							}
+							if (currentApp === GLOBALS._selfclientAppName && GLOBALS.Setup) {
+								Router.navigate(GLOBALS.LastvisitedRoute);
+							}
+							this.LOG("current app is " + JSON.stringify(currentApp))
+						} else {
+							Storage.set("lastVisitedRoute", Router.getActiveHash())
+							GLOBALS.LastvisitedRoute = Router.getActiveHash()
+						}
+						Storage.set("UICacheCECActiveSourceStatus", notification.status);
+						this.LOG("App HdmiCecSource onActiveSourceStatusUpdated UICacheCECActiveSourceStatus:" + JSON.stringify(Storage.get("UICacheCECActiveSourceStatus")));
+					} else {
+						this.WARN("App HdmiCecSource onActiveSourceStatusUpdated discarding.");
+					}
+				}, err => this.ERR(JSON.stringify(err)))
 
-  _getPowerStateWhileReboot() {
-    appApi.getPowerState().then(res => {
-      console.log("_getPowerStateWhileReboot: Current power state while reboot ".concat(res.powerState));
-      this._powerStateWhileReboot = res.powerState;
-      this._PowerStateHandlingWhileReboot();
-    }).catch(err => {
-      console.log("_getPowerStateWhileReboot: Error in getting current power state while reboot ".concat(err));
-      this._powerStateWhileReboot = 'STANDBY';
-      this._PowerStateHandlingWhileReboot();
-    });
-  }
+				this.hdmiCecSourceKeyPressListener = thunder.on(
+					"org.rdk.HdmiCecSource",
+					"onKeyPressEvent",
+					notification => this._handleHdmiCecKeyPress(notification),
+					err => this.ERR(JSON.stringify(err))
+				);
 
-  _PowerStateHandlingWhileReboot() {
-    console.log("_PowerStateHandlingWhileReboot: this._oldPowerStateWhileReboot , ".concat(this._oldPowerStateWhileReboot, " this._powerStateWhileReboot, ").concat(this._powerStateWhileReboot, " "));
-    if (this._oldPowerStateWhileReboot != this._powerStateWhileReboot) {
-      console.log("_PowerStateHandlingWhileReboot: old power state is not equal to powerstate while reboot ".concat(this._oldPowerStateWhileReboot, " ").concat(this._powerStateWhileReboot));
-      appApi.setPowerState(this._oldPowerStateWhileReboot).then(res => {
-        console.log("_PowerStateHandlingWhileReboot: successfully set powerstate to old powerstate ".concat(this._oldPowerStateWhileReboot));
-        if (res.success) {
-          appApi.getPowerState().then(res => {
-            GLOBALS.powerState = res.powerState;
-          });
-          console.log("_PowerStateHandlingWhileReboot: powerstate after setting to new powerstate ".concat(GLOBALS.powerState, " and "));
-        }
-      }).catch(err => {
-        console.log("_PowerStateHandlingWhileReboot: Rebooting the device as set PowerState failed due to ".concat(err));
-        appApi.reboot("setPowerState Api Failure");
-      });
-    } else {
-      console.log("_PowerStateHandlingWhileReboot: power state before reboot and curren tpowerstate is same ".concat(this._oldPowerStateWhileReboot, " ").concat(this._powerStateWhileReboot));
-      GLOBALS.powerState = this._powerStateWhileReboot;
-    }
-  }
+				this.hdmiCecSourceKeyReleaseListener = thunder.on(
+					"org.rdk.HdmiCecSource",
+					"onKeyReleaseEvent",
+					notification => {
+						this.LOG("HdmiCecSource onKeyReleaseEvent");
+					},
+					err => this.ERR(JSON.stringify(err))
+				);
 
-  _getPowerStatebeforeReboot() {
-    appApi.getPowerStateBeforeReboot().then(res => {
-      console.log("_getPowerStatebeforeReboot: getpowerstate before reboot ".concat(res.state));
-      this._oldPowerStateWhileReboot = res.state;
-      this._getPowerStateWhileReboot();
-    }).catch(err => {
-      console.log("_getPowerStatebeforeReboot: getPowerStateBeforeReboot error ".concat(err) + " setting powerstate to ON");
-      this._oldPowerStateWhileReboot = 'ON';
-      this._getPowerStateWhileReboot();
-    });
-  }
-  _registerFireboltListeners(){
-    FireBoltApi.get().deviceinfo.gettype()
-    FireBoltApi.get().lifecycle.ready()
+				this._registerHdmiCecEvents();
+				break;
 
-    FireBoltApi.get().lifecycle.registerEvent('foreground', value => {
-      console.log("FireBoltApi[foreground] value:" + JSON.stringify(value) + ", launchResidentApp with:" + JSON.stringify(GLOBALS.selfClientName));
-      // Ripple launches refui with this rdkshell client name.
-      GLOBALS.topmostApp = GLOBALS.selfClientName;
-      FireBoltApi.get().discovery.launch("refui",{ "action": "home", "context": { "source": "device" } } ).then(() => {
-        AlexaApi.get().reportApplicationState("menu", true);
-      })
-    })
-    FireBoltApi.get().lifecycle.registerEvent('background', value => {
-      // Ripple changed app states; it will be a 'FireboltApp'
-      GLOBALS.topmostApp = "FireboltApp";
-      console.log("FireBoltApi[foreground] value:" + JSON.stringify(value) + ", Updating top app as:" + GLOBALS.topmostApp);
-    })
-    FireBoltApi.get().lifecycle.state().then(res => {
-      console.log("Lifecycle.state result:" + res)
-    });
-  }
+			case "deactivated":
+				this.hdmiCecListenersAdded = false;
+				this.onApplicationStateChanged?.dispose();
+				this.hdmiCecSourceKeyPressListener?.dispose();
+				this.hdmiCecSourceKeyReleaseListener?.dispose();
+				break;
+		}
+	}
 
-  _firstEnable() {
-    thunder.on("org.rdk.System", "onSystemPowerStateChanged", notification => {
-      console.log(new Date().toISOString() + " onSystemPowerStateChanged Notification: ", notification);
-      appApi.getPowerState().then(res =>{
-        GLOBALS.powerState = res.success ? res.powerState : notification.powerState
-      }).catch( e => GLOBALS.powerState = notification.powerState)
-      if (notification.powerState !== "ON" && notification.currentPowerState === "ON") {
-        console.log("onSystemPowerStateChanged Notification: power state was changed from ON to " + notification.powerState)
+	_registerHdmiCecEvents() {
+		[
+			"onActiveSourceStatusUpdated",
+			"onKeyPressEvent",
+			"onKeyReleaseEvent"
+		].forEach(event => {
+			thunder.call(
+				"org.rdk.HdmiCecSource",
+				"register",
+				{
+					event,
+					id: "client.org.rdk.HdmiCecSource.events"
+				}
+			);
+		});
+	}
 
-        //TURNING OFF THE DEVICE
-        Storage.set('SLEEPING', notification.powerState)
+	_getPowerStateWhileReboot() {
+		appApi.getPowerState().then(res => {
+			this.LOG("_getPowerStateWhileReboot: Current power state while reboot " + JSON.stringify(res));
+			this._powerStateWhileReboot = res.currentState;
+			this._PowerStateHandlingWhileReboot();
+		}).catch(err => {
+			this.LOG("_getPowerStateWhileReboot: Error in getting current power state while reboot " + JSON.stringify(err));
+			this._powerStateWhileReboot = PowerState.POWER_STATE_STANDBY;
+			this._PowerStateHandlingWhileReboot();
+		});
+	}
 
-        let currentApp = GLOBALS.topmostApp
-        if (currentApp !== "") {
-          appApi.exitApp(currentApp); //will suspend/destroy the app depending on the setting.
-        }
-        Router.navigate('menu');
-      }
-      else if (notification.powerState === "LIGHT_SLEEP" && notification.currentPowerState === "DEEP_SLEEP") {
-        // DEEP_SLEEP → LIGHT_SLEEP is not a valid user-facing state; force the device fully ON.
-        console.log("onSystemPowerStateChanged Notification: Received DEEP_SLEEP to LIGHT_SLEEP transition, setting power state to ON.")
-        appApi.setPowerState("ON").then(res => {
-          if (res && res.success) {
-            console.log("onSystemPowerStateChanged Notification: Successfully set power state to ON after DEEP_SLEEP to LIGHT_SLEEP transition, response: " + JSON.stringify(res));
-          } else {
-            console.error("onSystemPowerStateChanged Notification: Failed to set power state to ON after DEEP_SLEEP to LIGHT_SLEEP transition, response: " + JSON.stringify(res));
-          }
-        }).catch(err => {
-          console.error("onSystemPowerStateChanged Notification: Exception while setting power state to ON after DEEP_SLEEP to LIGHT_SLEEP transition, error: " + JSON.stringify(err));
-        })
-      }
-      else if (notification.powerState === "ON" && notification.currentPowerState !== "ON") {
-        //TURNING ON THE DEVICE
-        Storage.remove('SLEEPING')
-      }
-    })
+	_PowerStateHandlingWhileReboot() {
+		this.LOG("_PowerStateHandlingWhileReboot: this._oldPowerStateWhileReboot , " + JSON.stringify(this._oldPowerStateWhileReboot) + " this._powerStateWhileReboot, " + JSON.stringify(this._powerStateWhileReboot) + " ");
+		if (this._oldPowerStateWhileReboot != this._powerStateWhileReboot) {
+			this.LOG("_PowerStateHandlingWhileReboot: old power state is not equal to powerstate while reboot " + JSON.stringify(this._oldPowerStateWhileReboot) + " " + JSON.stringify(this._powerStateWhileReboot));
+			appApi.setPowerState(this._oldPowerStateWhileReboot).then(res => {
+				// setPowerState resolves false when the call did not succeed, so only
+				// mark the state as restored after a confirmed successful restore.
+				if (res) {
+					this.LOG("_PowerStateHandlingWhileReboot: successfully set powerstate to old powerstate " + JSON.stringify(this._oldPowerStateWhileReboot));
+					appApi.getPowerState().then(res => {
+						GLOBALS.powerState = res.currentState;
+					});
+					this.LOG("_PowerStateHandlingWhileReboot: powerstate after setting to new powerstate " + JSON.stringify(GLOBALS.powerState) + " and ");
+					sessionStorage.setItem('powerStateRestored', 'true');
+				} else {
+					// setPowerState resolved false (call did not succeed). Avoid an automatic
+					// reboot here to prevent a reboot loop if PowerManager keeps returning a
+					// non-null result. Mark powerStateRestored to prevent incorrect restoration
+					// attempts on UI reload (e.g., language change) which could put an ON device
+					// back to sleep.
+					this.LOG("_PowerStateHandlingWhileReboot: setPowerState did not succeed (resolved false) for " + JSON.stringify(this._oldPowerStateWhileReboot) + ". Keeping current power state; marking powerStateRestored to prevent stale restoration on UI reload.");
+					sessionStorage.setItem('powerStateRestored', 'true');
+					appApi.getPowerState().then(res => {
+						GLOBALS.powerState = res.currentState;
+						this.LOG("_PowerStateHandlingWhileReboot: current power state after failed restore " + JSON.stringify(GLOBALS.powerState));
+					}).catch(err => {
+						this.LOG("_PowerStateHandlingWhileReboot: Error getting current power state after failed restore " + JSON.stringify(err));
+					});
+				}
+			}).catch(err => {
+				this.LOG("_PowerStateHandlingWhileReboot: Rebooting the device as set PowerState failed due to " + JSON.stringify(err));
+				appApi.reboot("setPowerState Api Failure");
+			});
+		} else {
+			this.LOG("_PowerStateHandlingWhileReboot: power state before reboot and curren tpowerstate is same " + JSON.stringify(this._oldPowerStateWhileReboot) + " " + JSON.stringify(this._powerStateWhileReboot));
+			GLOBALS.powerState = this._powerStateWhileReboot;
+			sessionStorage.setItem('powerStateRestored', 'true');
+		}
+	}
 
-    console.log("App Calling listenToVoiceControl method to activate VoiceControl Plugin")
-    this.listenToVoiceControl();
-    this._updateLanguageToDefault()
-    /* Subscribe to Volume status events to report to Alexa. */
-    this._subscribeToAlexaNotifications()
-  }
+	_setWakeupSourceConfig() {
+		//https://jira.rdkcentral.com/jira/browse/RDKEAPPRT-693
+		//by the above jira, we need to enable all wakeup sources in order to wake up the device from standby using any source. So enabling all the wakeup sources here.
+		let param = {
+			"wakeupSources": [
+				{"wakeupSource": "VOICE", "enabled": true},
+				{"wakeupSource": "IR", "enabled": true},
+				{"wakeupSource": "CEC", "enabled": true},
+				{"wakeupSource": "BLUETOOTH", "enabled": true},
+				{"wakeupSource": "WIFI", "enabled": true},
+				{"wakeupSource": "LAN", "enabled": true},
+				{"wakeupSource": "POWERKEY", "enabled": true},
+			]
+		}
+		this.LOG("_setWakeupSourceConfig: Calling with param: " + JSON.stringify(param))
+		appApi.setWakeupSourceConfig(param).then(res => {
+			this.LOG("_setWakeupSourceConfig: Successfully set wakeup source config: " + JSON.stringify(res))
+		}).catch(err => {
+			this.ERR("_setWakeupSourceConfig: Error setting wakeup source config: " + JSON.stringify(err))
+		})
+	}
 
-  async listenToVoiceControl() {
-    console.log("App listenToVoiceControl method got called, configuring VoiceControl Plugin")
-    await voiceApi.activate().then(() => {
-      voiceApi.voiceStatus().then(voiceStatusResp => {
-        if(voiceStatusResp.success){
+	_getPowerStatebeforeReboot() {
+		// Skip power state restoration on UI reload (e.g., language change)
+		// sessionStorage flag persists across UI reloads but is cleared on actual device reboot
+		if (sessionStorage.getItem('powerStateRestored') === 'true') {
+			this.LOG("_getPowerStatebeforeReboot: Power state already restored in this session, skipping (UI reload detected)");
+			appApi.getPowerState().then(res => {
+				GLOBALS.powerState = res.currentState;
+				this.LOG("_getPowerStatebeforeReboot: Set GLOBALS.powerState to current state: " + JSON.stringify(res.currentState));
+			}).catch(err => {
+				this.LOG("_getPowerStatebeforeReboot: Error getting current power state: " + JSON.stringify(err));
+				GLOBALS.powerState = PowerState.POWER_STATE_ON;
+			});
+			return;
+		}
+		appApi.getPowerStateBeforeReboot().then(res => {
+			this.LOG("_getPowerStatebeforeReboot: getpowerstate before reboot " + JSON.stringify(res));
+			this._oldPowerStateWhileReboot = res;
+			this._getPowerStateWhileReboot();
+		}).catch(err => {
+			this.LOG("_getPowerStatebeforeReboot: getPowerStateBeforeReboot error " + JSON.stringify(err) + " setting powerstate to ON");
+			this._oldPowerStateWhileReboot = PowerState.POWER_STATE_ON;
+			this._getPowerStateWhileReboot();
+		});
+	}
+
+	_firstEnable() {
+		this.LOG("App Calling listenToVoiceControl method to activate VoiceControl Plugin")
+		this.listenToVoiceControl();
+		this._updateLanguageToDefault()
+		this.initializeInactivityEngine();
+	}
+
+	initializeInactivityEngine() {
+		if (this.inactivityEngineInitialized) {
+			this.LOG("Inactivity engine already initialized. Skipping...");
+			return;
+		}
+		this.inactivityEngineInitialized = true;
+		this.initializeInactivity();
+	}
+
+	initializeInactivity() {
+		this.LOG('Into initialize');
+
+                GLOBALS.EnergySaverMode = !!Storage.get('EnergySaverMode');
+                const { energySaver, screenSaver, sleepTimer } = inactivityHelper.getInactivityConfig();
+		this.LOG(`Loaded config: energySaver=${energySaver}, screenSaver=${screenSaver}, sleep=${sleepTimer}`)
+
+		const hasValidTimer = inactivityHelper.isValidTimeout(screenSaver) || inactivityHelper.isValidTimeout(energySaver) || inactivityHelper.isValidTimeout(sleepTimer);
+
+		if (!hasValidTimer) {
+			this.LOG('No valid inactivity timers found. Disabling inactivity reporting.');
+			appApi.enableInactivityReporting(false)
+			.catch(err => this.ERR('Error disabling inactivity: ' + JSON.stringify(err)));
+			return;
+		}
+
+		// Set initial interval based on valid timers
+		if (inactivityHelper.isValidTimeout(screenSaver)) {
+			this.$setInactivityIntervalStage('ScreenSaver', screenSaver);
+		} else if (inactivityHelper.isValidTimeout(sleepTimer)) {
+			this.$setInactivityIntervalStage('SleepTimer', sleepTimer);
+		} else if(inactivityHelper.isValidTimeout(energySaver)) {
+			this.$setInactivityIntervalStage('EnergySaver', energySaver);
+		} else {
+			this.LOG('No valid inactivity timers found. Engine will not start.');
+		}
+	}
+
+	async registerOnUserInactivityListener() {
+		try {
+			thunder.on("org.rdk.RDKWindowManager", "onUserInactivity", async notification => {
+				const { energySaver, screenSaver, sleepTimer } = inactivityHelper.getInactivityConfig();
+				const minutes = Math.floor(Number(notification.minutes));
+
+				this.LOG(`onUserInactivity fired: ${notification.minutes} mins`);
+				// Screensaver stage
+				if (screenSaver && minutes === screenSaver) {
+					this.LOG("Screensaver event reached");
+					this.currentStage = 'ScreenSaver';
+					await this.triggerScreensaver();
+				}
+				// Sleep Timer + Energy Saver combined logic
+				const hasSleepTimer = inactivityHelper.isValidTimeout(sleepTimer);
+				const hasEnergySaver = inactivityHelper.isValidTimeout(energySaver);
+
+				if (hasSleepTimer && hasEnergySaver && minutes === sleepTimer) {
+					// Both enabled: at sleep timer time, execute energy saver (deep sleep)
+					this.LOG('Sleep Timer + Energy Saver triggered together — entering deep sleep');
+					this.currentStage = 'EnergySaver';
+					if (GLOBALS.powerState === "ON" && GLOBALS.topmostApp === GLOBALS.selfclientAppName) {
+						this.LOG("Going to deep sleep due to inactivity (sleep timer + energy saver)");
+						inactivityHelper._enterSleepMode();
+					}
+				} else if (hasSleepTimer && !hasEnergySaver && minutes === sleepTimer) {
+					// Only sleep timer: standby as before
+					this.LOG('Sleep Timer triggered (no energy saver) — entering standby');
+					this.currentStage = 'SleepTimer';
+					if (GLOBALS.powerState === "ON" && GLOBALS.topmostApp === GLOBALS.selfclientAppName) {
+						inactivityHelper.standby('STANDBY');
+					}
+				} else if (hasEnergySaver && !hasSleepTimer && minutes === energySaver) {
+					// Only energy saver (default 15 min): deep sleep
+					this.LOG('Energy Saver triggered (no sleep timer) — entering deep sleep');
+					this.currentStage = 'EnergySaver';
+					if (GLOBALS.powerState === "ON" && GLOBALS.topmostApp === GLOBALS.selfclientAppName) {
+						this.LOG("Going to deep sleep due to inactivity (energy saver only)");
+						inactivityHelper._enterSleepMode();
+					}
+				}
+			}, err => this.ERR("Listener error: " + JSON.stringify(err)));
+		} catch (err) {
+			this.ERR("Failed to activate RDKWindowManager for inactivity listener: " + JSON.stringify(err));
+			throw err;
+		}
+	}
+
+	async triggerScreensaver() {
+		const result = await appApi.getAvCodeStatus();
+		if (["IDLE", "PAUSE"].includes(result.avDecoderStatus) &&
+			GLOBALS.topmostApp === GLOBALS.selfclientAppName) {
+			this.$hideImage(1);
+		}
+		return result;
+	}
+
+	$setInactivityIntervalStage(stage, minutes) {
+		this.LOG(`Request for set interval from stage=${stage} minutes=${minutes}`);
+		if (!inactivityHelper.isValidTimeout(minutes)) {
+			this.$resetInactivityStage(stage);
+			return;
+		}
+		this.currentStage = stage;
+		this.currentInterval = minutes;
+
+		const { energySaver, screenSaver, sleepTimer } = inactivityHelper.getInactivityConfig();
+		if (inactivityHelper.isValidTimeout(screenSaver)) {
+			this.currentStage = 'ScreenSaver';
+			this.currentInterval = screenSaver;
+		}
+
+		appApi.enableInactivityReporting(true)
+			.then(() => appApi.setInactivityInterval(this.currentInterval))
+			.then(async () => {
+				this.LOG(`Inactivity interval set to ${this.currentInterval} for stage=${this.currentStage}`)
+
+				if (!this.thunderListenerRegistered) {
+					this.LOG("Registering listener for inactivity events...");
+					try {
+						await this.registerOnUserInactivityListener();
+						this.thunderListenerRegistered = true;
+					} catch (err) {
+						this.ERR("Inactivity listener registration failed, will retry on next interval set: " + JSON.stringify(err));
+					}
+				}
+				})
+			.catch(err => this.ERR("setInactivityIntervalStage error: " + JSON.stringify(err)));
+	}
+
+	$resetInactivityStage(stage) {
+		this.LOG(`Reset request for stage=${stage}`);
+		if (this.currentStage === stage) {
+			this.currentStage = null;
+			this.currentInterval = null;
+		}
+		inactivityHelper.$resetInactivity(stage);
+	}
+
+	async listenToVoiceControl() {
+		this.LOG("App listenToVoiceControl method got called, configuring VoiceControl Plugin")
+		await voiceApi.activate().then(() => {
+			voiceApi.voiceStatus().then(voiceStatusResp => {
+				if (voiceStatusResp.success) {
           GLOBALS._defaultVoiceConfig = voiceStatusResp;
-          if(voiceStatusResp.urlPtt.includes("avs://"))
-          {
-            GLOBALS.AlexaAvsstatus = true
-          }
-          if (!voiceStatusResp.urlPtt.includes("avs://")) {
-            GLOBALS._voiceEnabled = Storage.get("ytAudioSharingConsent");
-            console.log("AVS URL is not present in voiceStatus response. ytAudioSharingConsent:", GLOBALS._voiceEnabled);
-            if (GLOBALS._voiceEnabled === true) {
-              voiceApi.configureCobaltAOWSEndPoint().then((result) => {
-                if (result === false) {
-                  console.error("Cobalt AOWS endpoint configuration failed.");
-                } else {
-                  this.tag('Menu').tag('TopPanel').setVoiceConfigured(true)
-                }
-              });
-            } else if ((GLOBALS._voiceEnabled === false || GLOBALS._voiceEnabled === undefined)
-                        && !Router.isNavigating() && Router.getActiveHash() !== "AlexaLoginScreen" && Router.getActiveHash() === "menu") {
-              console.log("Routing to YouTube Audio Sharing consent page after 300ms");
-              setTimeout(() => Router.navigate("AlexaLoginScreen"), 300);
-            }
-          }
-          if (voiceStatusResp.ptt.status != "ready" && voiceStatusResp.urlPtt.includes("avs://")) {
-            GLOBALS.AlexaAvsstatus = false
-            console.error("App voiceStatus says PTT/AVS not ready, enabling it.");
-            // TODO: Future -> add option for user to select which Voice service provider.
-            // Then configure VoiceControl plugin for that end point.
-            // TODO: voiceApi.configureVoice()
-            if (AlexaApi.get().checkAlexaAuthStatus() != "AlexaUserDenied") {
-              AlexaApi.get().setAlexaAuthStatus("")
-              voiceApi.configureVoice({ "enable": true }).then(() => {
-                AlexaApi.get().setAlexaAuthStatus("AlexaAuthPending")
+          GLOBALS._voiceEnabled = Storage.get("ytAudioSharingConsent");
+          console.log("ytAudioSharingConsent:" + GLOBALS._voiceEnabled);
+          if (GLOBALS._voiceEnabled === true) {
+            voiceApi.configureCobaltAOWSEndPoint().then((result) => {
+              if (result === false) {
+                console.error("Cobalt AOWS endpoint configuration failed.");
+              } else {
                 this.tag('Menu').tag('TopPanel').setVoiceConfigured(true)
-              });
-            }
-          }
-        }
-      });
-
-      if (AlexaApi.get().checkAlexaAuthStatus() === "AlexaAuthPending") {
-        /* AVS SDK might be awaiting a ping packet to start. */
-        AlexaApi.get().pingAlexaSDK();
-      } else if (AlexaApi.get().checkAlexaAuthStatus() === "AlexaHandleError") {
-        console.log("App checkAlexaAuthStatus is AlexaHandleError; enableSmartScreen.");
-        AlexaApi.get().enableSmartScreen();
-        AlexaApi.get().getAlexaDeviceSettings();
-        /* Alexa device volume state report. */
-        appApi.getConnectedAudioPorts().then(audioport => {
-          for (let i = 0; i < audioport.connectedAudioPorts.length && !audioport.connectedAudioPorts[i].startsWith("SPDIF"); i++) {
-            if ((Storage.get("deviceType") == "tv" && audioport.connectedAudioPorts[i].startsWith("SPEAKER")) ||
-              (Storage.get("deviceType") != "tv" && audioport.connectedAudioPorts[i].startsWith("HDMI"))) {
-              appApi.getMuted(audioport.connectedAudioPorts[i]).then(muteRes => {
-                appApi.getVolumeLevel(audioport.connectedAudioPorts[i]).then(volres => {
-                  AlexaApi.get().reportVolumeState((volres.success ? (Number.isInteger(volres.volumeLevel) ? volres.volumeLevel : parseInt(volres.volumeLevel)) : undefined), (muteRes.success ? muteRes.muted : undefined))
-                })
-              })
-            }
-          }
-        })
-
-        /* Report device language */
-        if (availableLanguageCodes[Language.get()].length) {
-          AlexaApi.get().updateDeviceLanguageInAlexa(availableLanguageCodes[Language.get()]);
-        }
-        /* Report device timeZone */
-        if ("ResidentApp" === GLOBALS.selfClientName) {
-          appApi.getZone().then(timezone => {
-            this.updateAlexaTimeZone(timezone)
-          });
-        } else {
-          FireBoltApi.get().localization.getTimeZone().then(timezone=>{
-            this.updateAlexaTimeZone(timezone)
-          })
-        }
-      }
-      console.log("App VoiceControl check if user has denied ALEXA:" + JSON.stringify(AlexaApi.get().checkAlexaAuthStatus()))
-
-      /* Handle VoiceControl Notifications */
-      this._registerVoiceApiEvents()
-    }).catch(err => {
-      console.error("App VoiceControl Plugin activation error:", err);
-    })
-  }
-
-  updateAlexaTimeZone(updatedTimeZone){
-    if (updatedTimeZone.length) {
-      console.log("App: updateDeviceTimeZoneInAlexa with zone:", updatedTimeZone)
-      AlexaApi.get().updateDeviceTimeZoneInAlexa(updatedTimeZone);
-    } else {
-      console.error("App getTimezoneDST returned:", updatedTimeZone)
-    }
-  }
-
-  deactivateChildApp(plugin) { //#needToBeRemoved
-    switch (plugin) {
-      case 'WebApp':
-        appApi.deactivateWeb();
-        break;
-      case 'YouTube':
-        appApi.suspendPremiumApp("YouTube").then(() => {
-          console.log(`YouTube : suspend YouTube request`);
-        }).catch((err) => {
-          console.error(err)
-        });
-        break;
-      case 'YouTubeTV':
-        appApi.suspendPremiumApp("YouTubeTV").then(() => {
-          console.log(`YouTubeTV : suspend YouTubeTV request`);
-        }).catch((err) => {
-          console.error(err)
-        });
-        break;
-      case 'Lightning':
-        appApi.deactivateLightning();
-        break;
-      case 'Native':
-        appApi.killNative();
-        break;
-      case 'Amazon':
-        appApi.suspendPremiumApp('Amazon').then(res => {
-          if (res) {
-            let params = { applicationName: "AmazonInstantVideo", state: 'suspended' };
-            this.xcastApi.onApplicationStateChanged(params);
-          }
-        });
-        break;
-      case "Netflix":
-        appApi.suspendPremiumApp("Netflix").then((res) => {
-          Router.navigate(GLOBALS.LastvisitedRoute);
-          this._moveApptoFront(GLOBALS.selfClientName, true)
-          if (res) {
-            let params = { applicationName: "Netflix", state: "suspended" };
-            this.xcastApi.onApplicationStateChanged(params);
-          }
-        });
-        break;
-      case 'HDMI':
-        new HDMIApi().stopHDMIInput()
-        Storage.set("_currentInputMode", {});
-        break;
-      default:
-        break;
-    }
-  }
-
-  $initLaunchPad(url) {
-    return new Promise((resolve, reject) => {
-      appApi.getPluginStatus('Netflix')
-        .then(result => {
-          console.log(`netflix plugin status is :`, JSON.stringify(result));
-          console.log(`netflix plugin status is :`, result);
-
-          if (result[0].state === 'deactivated' || result[0].state === 'deactivation') {
-
-            Router.navigate('image', { src: Utils.asset('images/apps/App_Netflix_Splash.png') })
-            if (url) {
-              appApi.configureApplication('Netflix', url).then(() => {
-                appApi.launchPremiumApp("Netflix").then(() => {
-                  RDKShellApis.setVisibility(GLOBALS.selfClientName, false);
-                  resolve(true)
-                }).catch(() => { reject(false) });// ie. org.rdk.RDKShell.launch
-              }).catch(err => {
-                console.error("Netflix : error while fetching configuration data : ", JSON.stringify(err))
-                reject(err)
-
-              })// gets configuration object and sets configuration
-            }
-            else {
-              appApi.launchPremiumApp("Netflix").then(() => {
-                RDKShellApis.setVisibility(GLOBALS.selfClientName, false);
-                resolve(true)
-              }).catch(() => { reject(false) });// ie. org.rdk.RDKShell.launch
-            }
-          }
-          else {
-            /* Not in deactivated; could be suspended */
-            if (url) {
-              appApi.launchPremiumApp("Netflix").then(() => {
-                thunder.call("Netflix", "systemcommand",
-                  { "command": url })
-                  .then(() => {
-
-                  }).catch(err => {
-                    console.error("Netflix : error while sending systemcommand : ", JSON.stringify(err))
-                    Metrics.error(Metrics.ErrorType.OTHER, 'AppError', `Netflix : error while sending systemcommand : ${JSON.stringify(err)}`, false, null)
-                    reject(false);
-                  });
-                RDKShellApis.setVisibility(GLOBALS.selfClientName, false);
-                resolve(true)
-              }).catch(() => { reject(false) });// ie. org.rdk.RDKShell.launch
-            }
-            else {
-              appApi.launchPremiumApp("Netflix").then(res => {
-                console.log(`Netflix : launch premium app resulted in `, JSON.stringify(res));
-                RDKShellApis.setVisibility(GLOBALS.selfClientName, false);
-                resolve(true)
-              });
-            }
-
-          }
-        })
-        .catch(err => {
-          console.log('Netflix plugin error', err)
-          GLOBALS.topmostApp = GLOBALS.selfClientName;
-          reject(false)
-        })
-    })
-  }
-
-  _powerKeyPressed() {
-    appApi.getPowerState().then(res => {
-      console.log("getPowerState: ", res)
-      if (res.success) {
-        if (res.powerState === "ON") {
-          console.log("current powerState is ON so setting power state to LIGHT_SLEEP/DEEP_SLEEP depending of preferred option");
-          appApi.getPreferredStandbyMode().then(res => {
-            console.log("getPreferredStandbyMode: ", res.preferredStandbyMode);
-            appApi.setPowerState(res.preferredStandbyMode).then(result => {
-              if (result.success) {
-                console.log("successfully set powerstate to: " + res.preferredStandbyMode)
-                return result.success
-              }
-            })
-          })
-        } else {
-          console.log("current powerState is " + res.powerState + " so setting power state to ON");
-          appApi.setPowerState("ON").then(res => {
-            if (res.success) {
-              console.log("successfully set powerstate to: ON")
-              return res.success
-            }
-          })
-        }
-      }
-    })
-  }
-  _updateLanguageToDefault() {
-    if ("ResidentApp" === GLOBALS.selfClientName) {
-      if (availableLanguageCodes[Language.get()].length) {
-        appApi.setUILanguage(availableLanguageCodes[Language.get()])
-        localStorage.setItem('Language',Language.get())
-      }
-    } else {
-      FireBoltApi.get().localization.language().then(lang => {
-        if (lang) {
-          FireBoltApi.get().localization.language(lang).then(`language ${lang} set succesfully`)
-          localStorage.setItem('Language',lang)
-        }
-      })
-    }
-  }
-
-  _moveApptoFront(appName, visibility) {
-    RDKShellApis.moveToFront(appName).then(() => {
-      RDKShellApis.setVisibility(appName, visibility);
-      RDKShellApis.setFocus(appName).then(() => {
-      }).catch((err) => {
-        console.log(`Error : can't set focus to the ${appName}`, err);
-        Metrics.error(Metrics.ErrorType.OTHER, 'APPError', "RDKShell setFocus error" + err, false, null)
-      });
-    });
-  }
-
-  launchFeaturedApp = (appName) =>{
-    let params = {
-      launchLocation: "dedicatedButton",
-      appIdentifier:this.appIdentifiers[appName]
-    }
-    appApi.launchApp(appName, params).catch(err => {
-      console.error(`Error in launching ${appName} via dedicated key: ` + JSON.stringify(err))
-    });
-  }
-
-  /**
-   * Function to register event listeners for Xcast plugin.
-   */
-  registerXcastListeners() {
-    let self = this;
-    this.xcastApi.registerEvent('onApplicationLaunchRequest', notification => {
-      //power check
-      console.log('App onApplicationLaunchRequest: ' + JSON.stringify(notification));
-      appApi.getPowerState().then(res =>{
-        if(res.powerState === 'STANDBY') {
-          appApi.getPreferredStandbyMode().then(result =>{
-              if(result.preferredStandbyMode === "LIGHT_SLEEP") appApi.setPowerState('ON')
-            })
-        }
-      })
-      if (this.xcastApps(notification.applicationName)) {
-        let applicationName = this.xcastApps(notification.applicationName);
-        let baseUrl = Storage.get(notification.applicationName + "DefaultURL");
-        let pairingCode = notification.parameters.payload;
-        let additionalDataUrl = notification.parameters.additionalDataUrl;
-        let url = `${baseUrl}${pairingCode}&additionalDataUrl=${additionalDataUrl}`;
-          let params = {
-            url: applicationName.startsWith("YouTube") ? url : notification.parameters.pluginUrl ,
-            launchLocation: "dial",
-            appIdentifier: self.appIdentifiers[applicationName]
-          }
-          appApi.launchApp(applicationName, params).then(res => {
-            console.log("App onApplicationLaunchRequest: launched " + applicationName + " : ", res);
-            GLOBALS.topmostApp = applicationName;
-            // TODO: move to Controller.statuschange event
-            let params = { applicationName: notification.applicationName, state: 'running' };
-            this.xcastApi.onApplicationStateChanged(params);
-          }).catch(err => {
-            console.log("App onApplicationLaunchRequest: error ", err)
-          })
-      } else {
-        console.log("App onApplicationLaunchRequest: " + notification.applicationName + " is not supported.")
-      }
-    });
-
-    this.xcastApi.registerEvent('onApplicationHideRequest', notification => {
-      console.log('App onApplicationHideRequest: ' + JSON.stringify(notification));
-      if (this.xcastApps(notification.applicationName)) {
-        let applicationName = this.xcastApps(notification.applicationName);
-        console.log('App onApplicationHideRequest: ' + this.xcastApps(notification.applicationName));
-          //second argument true means resident app won't be launched the required app will be exited in the background.
-          //only bring up the resident app when the notification is from the current app(ie app in focus)
-          console.log("App onApplicationHideRequest: exitApp as " + applicationName + "!==" + GLOBALS.topmostApp);
-          appApi.exitApp(applicationName, applicationName !== GLOBALS.topmostApp);
-      } else {
-        console.log("App onApplicationHideRequest: " + notification.applicationName + " is not supported.")
-      }
-    });
-
-    this.xcastApi.registerEvent('onApplicationResumeRequest', notification => {
-      console.log('App onApplicationResumeRequest: ' + JSON.stringify(notification));
-      appApi.getPowerState().then(res => {
-        if(res.powerState === 'STANDBY') {
-          appApi.getPreferredStandbyMode().then(result =>{
-              if(result.preferredStandbyMode === "LIGHT_SLEEP") appApi.setPowerState('ON')
-            })
-        }
-      })
-      if (this.xcastApps(notification.applicationName)) {
-        let applicationName = this.xcastApps(notification.applicationName);
-        let params = {
-          url: notification.parameters.url,
-          launchLocation: "dial",
-          appIdentifier: self.appIdentifiers[applicationName]
-        }
-
-        console.log('App onApplicationResumeRequest: launchApp ', applicationName, " with params: ", params);
-        appApi.launchApp(applicationName, params).then(res => {
-          GLOBALS.topmostApp = applicationName;
-          console.log("App onApplicationResumeRequest: launched ", applicationName, " result: ", res);
-        }).catch(err => {
-          console.log("Error in launching ", applicationName, " on casting resume request: ", err);
-        })
-      } else {
-        console.log("App onApplicationResumeRequest: " + notification.applicationName + " is not supported.")
-      }
-    });
-
-    this.xcastApi.registerEvent('onApplicationStopRequest', notification => {
-      console.log('App onApplicationStopRequest: ' + JSON.stringify(notification));
-
-      if (this.xcastApps(notification.applicationName)) {
-        let applicationName = this.xcastApps(notification.applicationName);
-        appApi.exitApp(applicationName, true, true);
-      } else {
-        console.log("App onApplicationStopRequest: " + notification.applicationName + " is not supported.")
-      }
-    });
-
-    this.xcastApi.registerEvent('onApplicationStateRequest', notification => {
-      //console.log("App onApplicationStateRequest: " + JSON.stringify(notification));
-      if (this.xcastApps(notification.applicationName)) {
-        let applicationName = this.xcastApps(notification.applicationName);
-        let appState = { "applicationName": notification.applicationName, "state": "stopped" };
-        appApi.checkStatus(applicationName).then(result => {
-          console.log("result of xcast app status", result[0].state)
-          switch (result[0].state) {
-            case "activated":
-            case "resumed":
-              appState.state = "running";
-              break;
-            case "Activation":
-            case "deactivated":
-            case "Deactivation":
-            case "Precondition":
-              appState.state = "stopped";
-              break;
-            case "hibernated":
-            case "suspended":
-              appState.state = "suspended";
-              break;
-          }
-          this.xcastApi.onApplicationStateChanged(appState);
-        }).catch(error => {
-          console.error("App onApplicationStateRequest: checkStatus error ", error);
-        })
-      } else {
-        console.log("App onApplicationStateRequest: " + notification.applicationName + " is not supported.")
-      }
-    });
-  }
-
-  /**
-   * Function to get the plugin name for the application name.
-   * @param {string} app App instance.
-   */
-  xcastApps(app) {
-    if (Object.keys(XcastApi.supportedApps()).includes(app)) {
-      return XcastApi.supportedApps()[app];
-    } else return false;
-  }
-
-
-  $mountEventConstructor(fun) {
-    this.ListenerConstructor = fun;
-    console.log(`MountEventConstructor was initialized`)
-    // console.log(`listener constructor was set t0 = ${this.ListenerConstructor}`);
-  }
-
-  $registerUsbMount() {
-    this.disposableListener = this.ListenerConstructor();
-    console.log(`Successfully registered the usb Mount`)
-  }
-
-  $deRegisterUsbMount() {
-    console.log(`the current usbListener = ${this.disposableListener}`)
-    this.disposableListener.dispose();
-    console.log(`successfully deregistered usb listener`);
-  }
-
-
-  standby(value) {
-    console.log(`standby call`);
-    if (value == 'Back') {
-      // TODO: Identify what to do here.
-    } else {
-      if (powerState == 'ON') {
-        console.log(`Power state was on trying to set it to standby`);
-        appApi.setPowerState(value).then(res => {
-
-          if (res.success) {
-            console.log(`successfully set to standby`);
-            powerState = 'STANDBY'
-            if (GLOBALS.topmostApp !== GLOBALS.selfClientName) {
-              appApi.exitApp(GLOBALS.topmostApp);
-            } else {
-              if (!Router.isNavigating()) {
-                Router.navigate('menu')
-              }
-            }
-          }
-        })
-        return true
-      }
-    }
-  }
-
-  $registerInactivityMonitoringEvents() {
-    return new Promise((resolve, reject) => {
-      console.log(`registered inactivity listener`);
-      appApi.setPowerState('ON').then(res => {
-        if (res.success) {
-          powerState = 'ON'
-        }
-      })
-
-      thunder.Controller.activate({
-        callsign: 'org.rdk.RDKShell.1'
-      })
-        .then(res => {
-          console.log(`activated the rdk shell plugin trying to set the inactivity listener; res = ${JSON.stringify(res)}`);
-          thunder.on("org.rdk.RDKShell.1", "onUserInactivity", notification => {
-            console.log('onUserInactivity: ' + JSON.stringify(notification));
-            if (powerState === "ON" && (GLOBALS.topmostApp === GLOBALS.selfClientName)) {
-              this.standby("STANDBY");
-            }
-          }, err => {
-            console.error(`error while inactivity monitoring , ${err}`)
-          })
-          resolve(res)
-        }).catch((err) => {
-          Metrics.error(Metrics.ErrorType.OTHER, 'AppError', `Controller.activate error with ${err}`, false, null)
-          reject(err)
-          console.error(`error while activating the displaysettings plugin; err = ${err}`)
-        })
-    })
-  }
-
-  $resetSleepTimer(t) {
-    console.log(`reset sleep timer call ${t}`);
-    var arr = t.split(" ");
-
-    function setTimer() {
-      console.log('Timer ', arr)
-      var temp = arr[1].substring(0, 1);
-      if (temp === 'H') {
-        let temp1 = parseFloat(arr[0]) * 60;
-        RDKShellApis.setInactivityInterval(temp1).then(() => {
-          Storage.set('TimeoutInterval', t)
-          console.log(`successfully set the timer to ${t} hours`)
-        }).catch(err => {
-          console.error('error while setting the timer' + JSON.stringify(err))
-        });
-      } else if (temp === 'M') {
-        console.log(`minutes`);
-        let temp1 = parseFloat(arr[0]);
-        RDKShellApis.setInactivityInterval(temp1).then(() => {
-          Storage.set('TimeoutInterval', t)
-          console.log(`successfully set the timer to ${t} minutes`);
-        }).catch(err => {
-          console.error('error while setting the timer' + JSON.stringify(err))
-        });
-      }
-    }
-
-    if (arr.length < 2) {
-      RDKShellApis.enableInactivityReporting(false).then((res) => {
-        if (res === true) {
-          Storage.set('TimeoutInterval', false)
-          console.log(`Disabled inactivity reporting`);
-          // this.timerIsOff = true;
-        }
-      }).catch(err => {
-        console.error(`error : unable to set the reset; error = ${err}`)
-      });
-    } else {
-      RDKShellApis.enableInactivityReporting(true).then(res => {
-        if (res === true) {
-          console.log(`Enabled inactivity reporting; trying to set the timer to ${t}`);
-          // this.timerIsOff = false;
-          setTimer();
-        }
-      }).catch(err => { console.error('error while enabling inactivity reporting' + JSON.stringify(err)) });
-    }
-  }
-  _subscribeToAlexaNotifications() {
-    thunder.on('org.rdk.DisplaySettings', 'connectedAudioPortUpdated', notification => {
-      console.log("App got connectedAudioPortUpdated: ", notification)
-      // TODO: future -> can be used for volume adjustments ?
-    });
-    thunder.on('org.rdk.DisplaySettings', 'muteStatusChanged', notification => {
-      if (AlexaApi.get().checkAlexaAuthStatus() !== "AlexaUserDenied") {
-        AlexaApi.get().reportVolumeState(undefined, notification.muted);
-      }
-    });
-    thunder.on('org.rdk.DisplaySettings', 'volumeLevelChanged', notification => {
-      if (AlexaApi.get().checkAlexaAuthStatus() !== "AlexaUserDenied") {
-        AlexaApi.get().reportVolumeState(notification.volumeLevel, undefined);
-      }
-    });
-    thunder.on('org.rdk.System', 'onTimeZoneDSTChanged', notification => {
-      if (AlexaApi.get().checkAlexaAuthStatus() !== "AlexaUserDenied") {
-        AlexaApi.get().updateDeviceTimeZoneInAlexa(notification.newTimeZone);
-      }
-    });
-  }
-
-  _registerVoiceApiEvents() {
-    let self = this;
-    voiceApi.registerEvent('onServerMessage', notification => {
-      console.log('App onServerMessage: ' + JSON.stringify(notification));
-      if (Storage.get("appSwitchingInProgress")) {
-        console.warn("App is appSwitchingInProgress? " + Storage.get("appSwitchingInProgress") + ", dropping processing the server notification.");
-        return;
-      }
-      if (AlexaApi.get().checkAlexaAuthStatus() !== "AlexaUserDenied") {
-        if (notification.xr_speech_avs.state_reporter === "authorization_req" || notification.xr_speech_avs.code) {
-          console.log("Alexa Auth URL is ", notification.xr_speech_avs.url)
-          if (!Router.isNavigating() && !AlexaApi.get().isSmartScreenActiavated() && Router.getActiveHash() === "menu") {
-            console.log("App enableSmartScreen");
-            AlexaApi.get().enableSmartScreen();
-          }
-          if ((Router.getActiveHash() === "menu") && (GLOBALS.topmostApp === GLOBALS.selfClientName)) {
-            if (Router.getActiveHash() != "AlexaLoginScreen" && Router.getActiveHash() != "CodeScreen" && !Router.isNavigating()) {
-              console.log("Routing to Alexa login page")
-              Router.navigate("AlexaLoginScreen")
-            }
-          }
-          console.log("Alexa Auth OTP is ", notification.xr_speech_avs.code)
-        } else if (notification.xr_speech_avs.state_reporter === "authendication") {
-          console.log("Alexa Auth State is now at ", notification.xr_speech_avs.state)
-          if (notification.xr_speech_avs.state === "refreshed") {
-            AlexaApi.get().setAlexaAuthStatus("AlexaHandleError")
-            Router.navigate("SuccessScreen")
-          } else if ((notification.xr_speech_avs.state === "uninitialized") || (notification.xr_speech_avs.state === "authorizing")) {
-            AlexaApi.get().setAlexaAuthStatus("AlexaAuthPending")
-          } else if ((notification.xr_speech_avs.state === "unrecoverable error") && (GLOBALS.topmostApp === GLOBALS.selfClientName)) {
-            // Could be AUTH token Timeout; refresh it.
-            if (GLOBALS.Setup === true) {
-              Router.navigate("FailureScreen");
-            } else {
-              Storage.set("alexaOTPReset", true);
-            }
-          }
-        } else if (notification.xr_speech_avs.state_reporter === "login" && notification.xr_speech_avs.state === "User request to disable Alexa") {
-          // https://jira.rdkcentral.com/jira/browse/RDKDEV-746: SDK abstraction layer sends on SKIP button event.
-          AlexaApi.get().setAlexaAuthStatus("AlexaUserDenied")
-        }
-      }
-
-      if ((AlexaApi.get().checkAlexaAuthStatus() === "AlexaHandleError") && (notification.xr_speech_avs.state === "CONNECTING" ||
-        notification.xr_speech_avs.state === "DISCONNECTED")) {// || notification.xr_speech_avs.state === "CONNECTED"
-        this._handleAlexaError(1)
-        this.tag("Failscreen1").notify({ title: 'Alexa State', msg: notification.xr_speech_avs.state })
-        setTimeout(() => {
-          this._handleAlexaError(0)
-        }, 5000);
-      }
-      if ((AlexaApi.get().checkAlexaAuthStatus() != "AlexaUserDenied") && notification.xr_speech_avs.state) {
-        if (notification.xr_speech_avs.state.guiAPL === "ACTIVATED") {
-          AlexaApi.get().displaySmartScreenOverlay();
-          RDKShellApis.setFocus(GLOBALS.topmostApp === "" ? GLOBALS.selfClientName : GLOBALS.topmostApp);
-        }
-        if (notification.xr_speech_avs.state.dialogUX === "idle" && notification.xr_speech_avs.state.audio === "stopped") {
-          console.log("App current AlexaAudioplayerActive state:" + AlexaAudioplayerActive);
-          if (AlexaAudioplayerActive && notification.xr_speech_avs.state.guiManager === "DEACTIVATED" || !AlexaAudioplayerActive) {
-            AlexaAudioplayerActive = false;
-            RDKShellApis.setFocus(GLOBALS.topmostApp === "" ? GLOBALS.selfClientName : GLOBALS.topmostApp);
-          }
-        }
-        if (notification.xr_speech_avs.state.dialogUX === "idle" && notification.xr_speech_avs.state.audio === "playing") {
-          AlexaApi.get().displaySmartScreenOverlay(true)
-        } else if (notification.xr_speech_avs.state.dialogUX === "listening") {
-          AlexaApi.get().displaySmartScreenOverlay();
-        } else if (notification.xr_speech_avs.state.dialogUX === "speaking") {
-          AlexaApi.get().displaySmartScreenOverlay(true)
-        }
-        if (notification.xr_speech_avs.state_reporter === "dialog") {
-          // Smartscreen playback state reports
-          if ((notification.xr_speech_avs.state.dialogUX === "idle") && (notification.xr_speech_avs.state.audio)) {
-            AlexaApi.get().setAlexaSmartscreenAudioPlaybackState(notification.xr_speech_avs.state.audio);
-          }
-        }
-      }
-      if (notification.xr_speech_avs.directive && (AlexaApi.get().checkAlexaAuthStatus() != "AlexaUserDenied")) {
-        const header = notification.xr_speech_avs.directive.header
-        const payload = notification.xr_speech_avs.directive.payload
-        /////////Alexa.Launcher START
-        if (header.namespace === "Alexa.Launcher") {
-          //Alexa.launcher will handle launching a particular app(exiting might also be there)
-          if (header.name === "LaunchTarget") {
-            //Alexa payload will be to "launch" an app
-            if (AlexaLauncherKeyMap[payload.identifier]) {
-              let appCallsign = AlexaLauncherKeyMap[payload.identifier].callsign
-              let appUrl = AlexaLauncherKeyMap[payload.identifier].url //keymap url will be default, if alexa can give a url, it can be used istead
-              let targetRoute = AlexaLauncherKeyMap[payload.identifier].route
-              let params = {
-                url: appUrl,
-                launchLocation: "alexa",
-                appIdentifier: self.appIdentifiers[appCallsign]
-              }
-              // Send AVS State report: STOP request if "playing" to end the Smartscreen App instance.
-              if (AlexaApi.get().checkAlexaSmartscreenAudioPlaybackState() == "playing") {
-                console.log("Sending playbackstatereport to Pause:", PlaybackStateReport)
-                AlexaApi.get().reportPlaybackState("PAUSED");
-              }
-              console.log("Alexa is trying to launch " + appCallsign + " using params: " + JSON.stringify(params))
-              if (appCallsign) { //appCallsign is valid means target is an app and it needs to be launched
-                appApi.launchApp(appCallsign, params).catch(err => {
-                  console.log("Alexa.Launcher LaunchTarget checkerrstatusAlexa", err)
-                  if (err.includes("Netflix")) {
-                    AlexaApi.get().reportErrorState(notification.xr_speech_avs.directive, "INVALID_VALUE", "Unsupported AppID")
-                  } else {
-                    AlexaApi.get().reportErrorState(notification.xr_speech_avs.directive)
-                  }
-                  console.error("Alexa.Launcher LaunchTarget Error in launching " + appCallsign + " via Alexa: " + JSON.stringify(err))
-                });
-              } else if (targetRoute) {
-                console.log("Alexa.Launcher is trying to route to ", JSON.stringify(targetRoute))
-                // exits the app if any and navigates to the specific route.
-                Storage.set("appSwitchingInProgress", true);
-                this.jumpToRoute(targetRoute);
-                GLOBALS.topmostApp = GLOBALS.selfClientName;
-                Storage.set("appSwitchingInProgress", false);
-              }
-            } else {
-              console.log("Alexa.Launcher is trying to launch an unsupported app : " + JSON.stringify(payload))
-              AlexaApi.get().reportErrorState(notification.xr_speech_avs.directive)
-            }
-          }
-        }/////////Alexa.Launcher END
-        else if (header.namespace === "Alexa.RemoteVideoPlayer") { //alexa remote video player will search on youtube for now
-          console.log("Alexa.RemoteVideoPlayer: " + JSON.stringify(header))
-          if (header.name === "SearchAndDisplayResults" || header.name === "SearchAndPlay") {
-            console.log("Alexa.RemoteVideoPlayer: SearchAndDisplayResults || SearchAndPlay: " + JSON.stringify(header))
-            /* Find if payload contains Destination App */
-            if (Object.prototype.hasOwnProperty.call(payload, "entities")) {
-              let entityId = payload.entities.filter(obj => Object.keys(obj).some(key => Object.prototype.hasOwnProperty.call(obj[key], "ENTITY_ID")));
-              if (entityId.length && AlexaLauncherKeyMap[entityId[0].externalIds.ENTITY_ID]) {
-                /* ENTITY_ID or vsk key found; meaning Target App is there in response. */
-                let replacedText = payload.searchText.transcribed.replace(entityId[0].value.toLowerCase(), "").trim();
-                let appCallsign = AlexaLauncherKeyMap[entityId[0].externalIds.ENTITY_ID].callsign
-                //let appUrl = AlexaLauncherKeyMap[entityId[0].externalIds.ENTITY_ID].url
-                let launchParams = {
-                  url: "",
-                  launchLocation: "alexa",
-                  appIdentifier: self.appIdentifiers[appCallsign]
-                }
-                if ("Netflix" === appCallsign) {
-                  launchParams.url = encodeURI(replacedText);
-                } else if (appCallsign.startsWith("YouTube")) {
-                  launchParams.url = Storage.get(appCallsign + "DefaultURL") + "&va=" + ((header.name === "SearchAndPlay") ? "play" : "search") + "&vq=" + encodeURI(replacedText);
-                }
-                console.log("Alexa.RemoteVideoPlayer: launchApp " + appCallsign + " with params " + launchParams)
-                appApi.launchApp(appCallsign, launchParams).then(res => {
-                  console.log("Alexa.RemoteVideoPlayer:" + appCallsign + " launched successfully using alexa search: " + JSON.stringify(res))
-                }).catch(err => {
-                  console.log("Alexa.RemoteVideoPlayer:" + appCallsign + " launch FAILED using alexa search: " + JSON.stringify(err))
-                })
-                replacedText = null;
-                appCallsign = null;
-                launchParams = null;
-              } else if (!entityId.length && (GLOBALS.topmostApp != GLOBALS.selfClientName)) {
-                /* give it to current focused app */
-                console.warn("Alexa.RemoteVideoPlayer: " + GLOBALS.topmostApp + " is the focued app; need Voice search integration support to it.");
-              } else if (!entityId.length && (GLOBALS.topmostApp == GLOBALS.selfClientName)) {
-                /* Generic global search without a target app; redirect to Youtube as of now. */
-                let replacedText = payload.searchText.transcribed.trim();
-                let appCallsign = AlexaLauncherKeyMap["amzn1.alexa-ask-target.app.70045"].callsign
-                let launchParams = {
-                  url: "",
-                  launchLocation: "alexa",
-                  appIdentifier: self.appIdentifiers[appCallsign]
-                }
-                launchParams.url = Storage.get(appCallsign + "DefaultURL") + "&va=" + ((header.name === "SearchAndPlay") ? "play" : "search") + "&vq=" + encodeURI(replacedText);
-                console.log("Alexa.RemoteVideoPlayer: global search launchApp " + appCallsign + " with params " + launchParams)
-                appApi.launchApp(appCallsign, launchParams).then(res => {
-                  console.log("Alexa.RemoteVideoPlayer:" + appCallsign + " launched successfully using alexa search: " + JSON.stringify(res))
-                }).catch(err => {
-                  console.log("Alexa.RemoteVideoPlayer:" + appCallsign + " launch FAILED using alexa search: " + JSON.stringify(err))
-                })
-                replacedText = null;
-                appCallsign = null;
-                launchParams = null;
-              } else {
-                /* Possibly an unsupported App. */
-                console.warn("Alexa.RemoteVideoPlayer: got ENTITY_ID " + entityId[0].externalIds.ENTITY_ID + "but no match in AlexaLauncherKeyMap.");
-              }
-            } else {
-              console.warn("Alexa.RemoteVideoPlayer: payload does not have entities; may not work.");
-            }
-          }
-        }
-        else if (header.namespace === "Alexa.PlaybackController") {
-          appApi.deeplinkToApp(GLOBALS.topmostApp, header.name, "alexa", header.namespace);
-          AlexaApi.get().reportPlaybackState(header.name);
-        }
-        else if (header.namespace === "Alexa.SeekController") {
-          if (Router.getActiveHash() === "player" || Router.getActiveHash() === "usb/player") {
-            let time = notification.xr_speech_avs.directive.payload.deltaPositionMilliseconds / 1000
-            this.tag("AAMPVideoPlayer").voiceSeek(time)
-          }
-          else {
-            appApi.deeplinkToApp(GLOBALS.topmostApp, payload, "alexa", header.namespace);
-          }
-        }
-        else if (header.namespace === "AudioPlayer") {
-          if (header.name === "Play") {
-            AlexaApi.get().displaySmartScreenOverlay(true)
-            AlexaAudioplayerActive = true;
-            console.log("App AudioPlayer: Suspending the current app:'" + GLOBALS.topmostApp + "'");
-            if (GLOBALS.topmostApp != GLOBALS.selfClientName) {
-              appApi.exitApp(GLOBALS.topmostApp);
-            }
-          }
-        }
-        else if (header.namespace === "TemplateRuntime") {
-          if (header.name === "RenderPlayerInfo") {
-            AlexaApi.get().displaySmartScreenOverlay(true)
-            AlexaAudioplayerActive = true;
-          }
-        }
-        else if (header.namespace === "Speaker") {
-          console.log("Speaker")
-          if (header.name === "AdjustVolume") {
-            VolumePayload.msgPayload.event.header.messageId = header.messageId
-            appApi.getConnectedAudioPorts().then(audioport => {
-              for (let i = 0; i < audioport.connectedAudioPorts.length && !audioport.connectedAudioPorts[i].startsWith("SPDIF"); i++) {
-                if ((Storage.get("deviceType") == "tv" && audioport.connectedAudioPorts[i].startsWith("SPEAKER")) ||
-                  (Storage.get("deviceType") != "tv" && audioport.connectedAudioPorts[i].startsWith("HDMI"))) {
-                  appApi.getVolumeLevel(audioport.connectedAudioPorts[i]).then(volres => {
-                    console.log("getVolumeLevel[" + audioport.connectedAudioPorts[i] + "] is:" + parseInt(volres.volumeLevel))
-                    if ((parseInt(volres.volumeLevel) >= 0) || (parseInt(volres.volumeLevel) <= 100)) {
-                      VolumePayload.msgPayload.event.payload.volume = parseInt(volres.volumeLevel) + payload.volume
-                      console.log("volumepayload", VolumePayload.msgPayload.event.payload.volume)
-                      if (VolumePayload.msgPayload.event.payload.volume < 0) {
-                        VolumePayload.msgPayload.event.payload.volume = 0
-                      } else if (VolumePayload.msgPayload.event.payload.volume > 100) {
-                        VolumePayload.msgPayload.event.payload.volume = 100
-                      }
-                    }
-                    appApi.setVolumeLevel(audioport.connectedAudioPorts[i], VolumePayload.msgPayload.event.payload.volume).then(() => {
-                      let volumeIncremented = parseInt(volres.volumeLevel) < VolumePayload.msgPayload.event.payload.volume ? true : false
-                      if(volumeIncremented && VolumePayload.msgPayload.event.payload.muted) {
-                        VolumePayload.msgPayload.event.payload.muted = false
-                      }
-                      if (GLOBALS.topmostApp === GLOBALS.selfClientName) {
-                        this.tag("Volume").onVolumeChanged(volumeIncremented);
-                      } else {
-                        if (Router.getActiveHash() === "applauncher") {
-                         RDKShellApis.moveToFront(GLOBALS.selfClientName)
-                         RDKShellApis.setVisibility(GLOBALS.selfClientName, true)
-                          this.tag("Volume").onVolumeChanged(volumeIncremented);
-                        } else {
-                         RDKShellApis.moveToFront(GLOBALS.selfClientName)
-                         RDKShellApis.setVisibility(GLOBALS.selfClientName, true)
-                          Router.navigate("applauncher");
-                          this.tag("Volume").onVolumeChanged(volumeIncremented);
-                        }
-                      }
-                    });
-                  });
-                }
               }
             });
+          } else if ((GLOBALS._voiceEnabled === false || GLOBALS._voiceEnabled === undefined)
+                        && !Router.isNavigating() && Router.getActiveHash() !== "AlexaLoginScreen" && Router.getActiveHash() === "menu") {
+            console.log("Routing to YouTube Audio Sharing consent page after 300ms");
+            setTimeout(() => Router.navigate("AlexaLoginScreen"), 300);
           }
-          if (header.name === "SetVolume") {
-            VolumePayload.msgPayload.event.header.messageId = header.messageId
-            VolumePayload.msgPayload.event.payload.volume = payload.volume
-            console.log("adjust volume", VolumePayload)
-            console.log("checkvolume", VolumePayload.msgPayload.event.payload.volume)
-            if (VolumePayload.msgPayload.event.payload.volume > 100) {
-              VolumePayload.msgPayload.event.payload.volume = 100
-            } else if (VolumePayload.msgPayload.event.payload.volume < 0) {
-              VolumePayload.msgPayload.event.payload.volume = 0
-            }
-            appApi.getConnectedAudioPorts().then(audioport => {
-              for (let i = 0; i < audioport.connectedAudioPorts.length && !audioport.connectedAudioPorts[i].startsWith("SPDIF"); i++) {
-                if ((Storage.get("deviceType") == "tv" && audioport.connectedAudioPorts[i].startsWith("SPEAKER")) ||
-                  (Storage.get("deviceType") != "tv" && audioport.connectedAudioPorts[i].startsWith("HDMI"))) {
-                    let volumeIncremented
-                  appApi.getVolumeLevel(audioport.connectedAudioPorts[i]).then(volres => {
-                    volumeIncremented = parseInt(volres.volumeLevel) < VolumePayload.msgPayload.event.payload.volume ? true : false
-                    if(volumeIncremented && VolumePayload.msgPayload.event.payload.muted) {
-                      VolumePayload.msgPayload.event.payload.muted = false
-                    }
-                  })
-                  appApi.setVolumeLevel(audioport.connectedAudioPorts[i], VolumePayload.msgPayload.event.payload.volume).then(() => {
-                    if (GLOBALS.topmostApp === GLOBALS.selfClientName) {
-                      this.tag("Volume").onVolumeChanged(volumeIncremented);
-                    } else {
-                      if (Router.getActiveHash() === "applauncher") {
-                       RDKShellApis.moveToFront(GLOBALS.selfClientName)
-                       RDKShellApis.setVisibility(GLOBALS.selfClientName, true)
-                        this.tag("Volume").onVolumeChanged(volumeIncremented);
-                      } else {
-                       RDKShellApis.moveToFront(GLOBALS.selfClientName)
-                       RDKShellApis.setVisibility(GLOBALS.selfClientName, true)
-                        Router.navigate("applauncher");
-                        this.tag("Volume").onVolumeChanged(volumeIncremented);
-                      }
-                    }
-                  });
-                }
-              }
+
+          if (voiceStatusResp.ptt.status != "ready") {
+						this.ERR("App voiceStatus says PTT not ready, enabling it.");
+            voiceApi.configureVoice({ "enable": true }).then(() => {
+              this.tag('Menu').tag('TopPanel').setVoiceConfigured(true)
             });
-          }
-          if (header.name === "SetMute") {
-            VolumePayload.msgPayload.event.header.messageId = header.messageId
-            VolumePayload.msgPayload.event.payload.volume = payload.volume
-            VolumePayload.msgPayload.event.payload.muted = payload.mute
-            if (GLOBALS.topmostApp === GLOBALS.selfClientName) {
-              this.tag("Volume").onVolumeMute(payload.mute);
-            } else {
-              if (Router.getActiveHash() === "applauncher") {
-               RDKShellApis.moveToFront(GLOBALS.selfClientName)
-               RDKShellApis.setVisibility(GLOBALS.selfClientName, true)
-                this.tag("Volume").onVolumeMute(payload.mute);
-              } else {
-               RDKShellApis.moveToFront(GLOBALS.selfClientName)
-               RDKShellApis.setVisibility(GLOBALS.selfClientName, true)
-                Router.navigate("applauncher");
-                this.tag("Volume").onVolumeMute(payload.mute);
-              }
-            }
-          }
-        }
-        else if (header.namespace === "ExternalMediaPlayer") {
-          appApi.deeplinkToApp(GLOBALS.topmostApp, payload, "alexa", header.namespace);
-        }
-      }
-      if ((AlexaApi.get().checkAlexaAuthStatus() != "AlexaUserDenied") && notification.xr_speech_avs.deviceSettings) {
-        let updatedLanguage = availableLanguageCodes[Language.get()]
-        if (notification.xr_speech_avs.deviceSettings.currentLocale.toString() != updatedLanguage) {
-          /* Get Alexa matching Locale String */
-          for (let i = 0; i < notification.xr_speech_avs.deviceSettings.supportedLocales.length; i++) {
-            if (updatedLanguage === notification.xr_speech_avs.deviceSettings.supportedLocales[i].toString()) {
-              AlexaApi.get().updateDeviceLanguageInAlexa(updatedLanguage)
-            }
-          }
-        }
-      }
-    });
-    voiceApi.registerEvent('onSessionBegin', notification => {
+					}
+				}
+			});
+			this._registerVoiceApiEvents()
+		}).catch(err => {
+			this.ERR("App VoiceControl Plugin activation error: " + JSON.stringify(err));
+		})
+	}
+
+	_powerKeyPressed() {
+		appApi.getPowerState().then(res => {
+			this.LOG("getPowerState: " + JSON.stringify(res));
+			if (res.currentState === "ON") {
+				if (GLOBALS.EnergySaverMode) {
+					this.LOG("Energy Saver is enabled — going to DEEP_SLEEP on power key press");
+					inactivityHelper._enterSleepMode();
+				} else {
+					this.LOG("current powerState is ON so setting power state to LIGHT_SLEEP");
+					appApi.setPowerState(PowerState.POWER_STATE_LIGHT_SLEEP).then(result => {
+						if (result) {
+							this.LOG("successfully set powerstate to LIGHT_SLEEP")
+							return result
+						}
+					})
+				}
+			} else {
+				this.LOG("current powerState is " + JSON.stringify(res.currentState) + " so setting power state to ON");
+				appApi.setPowerState("ON").then(result => {
+					if (result) {
+						this.LOG("successfully set powerstate to: ON")
+						return result
+					}
+				})
+			}
+		})
+	}
+
+	_updateLanguageToDefault() {
+		if (availableLanguageCodes[Language.get()].length) {
+			userSettingsApi.setPresentationLanguage(availableLanguageCodes[Language.get()])
+			localStorage.setItem('Language', Language.get())
+		}
+	}
+
+	subscribeToPowerChangeNotifications() {
+		if (this.PowerChangeNotificationsSubscribed) {
+			this.LOG("PowerChangeNotifications already subscribed, skipping...");
+			return;
+		}
+		this.PowerChangeNotificationsSubscribed = true;
+		thunder.on("org.rdk.PowerManager", "onPowerModeChanged", notification => {
+			this.LOG(new Date().toISOString() + " onPowerModeChanged Notification: " + JSON.stringify(notification));
+			appApi.getPowerState().then(res => {
+				GLOBALS.powerState = res ? res.currentState : notification.newState
+			}).catch(e => GLOBALS.powerState = notification.newState)
+			if (notification.newState !== PowerState.POWER_STATE_ON && notification.currentState === PowerState.POWER_STATE_ON) {
+				this.LOG("onPowerModeChanged Notification: power state was changed from ON to " + JSON.stringify(notification.newState))
+
+				//TURNING OFF THE DEVICE
+				Storage.set(SLEEP_STATE, notification.newState)
+				let currentApp = GLOBALS.topmostApp
+				if (currentApp !== "") {
+					appApi.exitApp(currentApp); //will suspend/destroy the app depending on the setting.
+				}
+				Router.navigate('menu');
+			}
+			else if(notification.newState === PowerState.POWER_STATE_LIGHT_SLEEP && notification.currentState === PowerState.POWER_STATE_DEEP_SLEEP){
+				appApi.setPowerState(PowerState.POWER_STATE_ON).then(res => {
+					this.LOG("Device woke up from DEEP_SLEEP to LIGHT_SLEEP . setPowerState result: " + JSON.stringify(res))
+				}).catch(err => {
+					this.ERR("Failed to set power state to ON when device woke up from DEEP_SLEEP to LIGHT_SLEEP. Error: " + JSON.stringify(err))
+				})
+			}
+			else if (notification.newState === PowerState.POWER_STATE_ON && notification.currentState !== PowerState.POWER_STATE_ON) {
+				//TURNING ON THE DEVICE
+				Storage.remove(SLEEP_STATE)
+			}
+		})
+		// Catch up: if onPowerModeChanged fired before this listener was registered,
+		// sync GLOBALS.powerState and Storage(SLEEP_STATE) against live plugin state now.
+		appApi.getPowerState().then(res => {
+			if (!res) return;
+			const liveState = res.currentState;
+			this.LOG("subscribeToPowerChangeNotifications catch-up getPowerState: " + JSON.stringify(liveState));
+			GLOBALS.powerState = liveState;
+			if (liveState !== PowerState.POWER_STATE_ON) {
+				Storage.set(SLEEP_STATE, liveState);
+			} else {
+				Storage.remove(SLEEP_STATE);
+			}
+		}).catch(err => {
+			this.ERR("subscribeToPowerChangeNotifications catch-up getPowerState error: " + JSON.stringify(err));
+		});
+	}
+
+	launchFeaturedApp = async (appName) => {
+		this.LOG("Launching Featured App from AI 2.0: " + appName);
+		let installedApps;
+		try {
+			installedApps = await AppManager.get().getInstalledApps();
+		} catch (err) {
+			this.ERR("Error fetching installed apps: " + JSON.stringify(err));
+			return;
+		}
+
+		const matchedApp = installedApps && installedApps.find(app =>
+			app.appId.toLowerCase().includes(appName.toLowerCase())
+		);
+		const launchAppId = matchedApp ? matchedApp.appId : "";
+
+		if (launchAppId === "") {
+			this.ERR("Featured App not found in getInstalledApps: " + appName);
+			return;
+		}
+
+		try {
+			await AppManager.get().launchApp(launchAppId)
+		} catch (err) {
+			this.ERR("Error launching featured app: " + JSON.stringify(err));
+		}
+	}
+
+	$registerUsbMount() {
+		this.disposableListener = this.ListenerConstructor();
+		this.LOG("Successfully registered the usb Mount")
+	}
+
+	$deRegisterUsbMount() {
+		this.LOG("the current usbListener = " + JSON.stringify(this.disposableListener))
+		this.disposableListener.dispose();
+		this.LOG("successfully deregistered usb listener");
+	}
+
+	$setEnergySaverMode(time) {
+		var timeoutInMinutes = inactivityHelper.$setEnergySaver(time);
+		this.LOG("Final timeout (minutes): " + timeoutInMinutes);
+		try {
+			Storage.set('EnergySaverInterval', timeoutInMinutes);
+			this.$setInactivityIntervalStage("EnergySaver", parseInt(timeoutInMinutes));
+		} catch (err) {
+			this.ERR("Error setting energy saver mode: " + JSON.stringify(err));
+		}
+	}
+
+	standby(value) {
+		this.LOG("standby call");
+		if (value == 'Back') {
+			// TODO: Identify what to do here.
+		} else {
+			if (GLOBALS.powerState == PowerState.POWER_STATE_ON) {
+				this.LOG("Power state was on trying to set it to standby");
+				appApi.setPowerState(value).then(res => {
+					if (res) {
+						this.LOG("successfully set to standby");
+						GLOBALS.powerState = PowerState.POWER_STATE_STANDBY
+						if (GLOBALS.topmostApp !== GLOBALS.selfClientName) {
+							appApi.exitApp(GLOBALS.topmostApp);
+						} else {
+							if (!Router.isNavigating()) {
+								Router.navigate('menu')
+							}
+						}
+					}
+				})
+				return true
+			}
+		}
+	}
+
+	$registerInactivityMonitoringEvents() {
+		return new Promise((resolve, reject) => {
+			this.LOG("registered inactivity listener");
+			appApi.setPowerState(PowerState.POWER_STATE_ON).then(res => {
+				if (res) {
+					GLOBALS.powerState = PowerState.POWER_STATE_ON
+				}
+			})
+
+			thunder.on("org.rdk.RDKWindowManager", "onUserInactivity", notification => {
+				this.LOG('onUserInactivity: ' + JSON.stringify(notification));
+				if (GLOBALS.powerState === "ON" && (GLOBALS.topmostApp === GLOBALS.selfClientName)) {
+					this.standby("STANDBY");
+				}
+			}, err => {
+				this.ERR("error while inactivity monitoring , " + JSON.stringify(err))
+			})
+		})
+	}
+
+	$resetSleepTimer(t) {
+		this.LOG("reset sleep timer call " + JSON.stringify(t));
+		var arr = t.split(" ");
+
+		const setTimer = () => {
+			this.LOG('Timer ' + JSON.stringify(arr))
+			var temp = arr[1].substring(0, 1);
+			if (temp === 'H') {
+				let temp1 = parseFloat(arr[0]) * 60;
+				appApi.setInactivityInterval(temp1).then(() => {
+					Storage.set('TimeoutInterval', t)
+					this.LOG("successfully set the timer to " + JSON.stringify(t) + " hours")
+				}).catch(err => {
+					this.ERR("error while setting the timer " + JSON.stringify(err))
+				});
+			} else if (temp === 'M') {
+				this.LOG("minutes");
+				let temp1 = parseFloat(arr[0]);
+				appApi.setInactivityInterval(temp1).then(() => {
+					Storage.set('TimeoutInterval', t)
+					this.LOG("successfully set the timer to " + JSON.stringify(t) + " minutes");
+				}).catch(err => {
+					this.ERR("error while setting the timer " + JSON.stringify(err))
+				});
+			}
+		}
+
+		if (arr.length < 2) {
+			appApi.enableInactivityReporting(false).then((res) => {
+				if (res === true) {
+					Storage.set('TimeoutInterval', false)
+					this.LOG("Disabled inactivity reporting");
+					// this.timerIsOff = true;
+				}
+			}).catch(err => {
+				this.ERR("error : unable to set the reset; error = " + JSON.stringify(err))
+			});
+		} else {
+			appApi.enableInactivityReporting(true).then(res => {
+				if (res === true) {
+					this.LOG("Enabled inactivity reporting; trying to set the timer to " + JSON.stringify(t));
+					// this.timerIsOff = false;
+					setTimer();
+				}
+			}).catch(err => {
+				this.ERR("error while enabling inactivity reporting " + JSON.stringify(err))
+			});
+		}
+	}
+
+	_registerVoiceApiEvents() {
+		let self = this;
+		voiceApi.registerEvent('onServerMessage', notification => {
+			this.LOG('App onServerMessage: ' + JSON.stringify(notification));
+		});
+		voiceApi.registerEvent('onSessionBegin', notification => {
       console.log('App onSessionBegin: ' + JSON.stringify(notification));
       this.$hideImage(0);
       if (GLOBALS.topmostApp === GLOBALS.selfClientName) {
         this.tag('VoiceMicOverlay').showSession();
       }
-    });
+		});
     voiceApi.registerEvent('onSessionEnd', notification => {
       console.log('App onSessionEnd: ' + JSON.stringify(notification));
       this.tag('VoiceMicOverlay').hide();
-      if (notification.result === "success" && notification.success.transcription === "User request to disable Alexa") {
-        console.warn("App VoiceControl.onSessionEnd got disable Alexa.")
-        AlexaApi.get().resetAVSCredentials() // To avoid Audio Feedback
-        AlexaApi.get().setAlexaAuthStatus("AlexaUserDenied") // Reset back to disabled as resetAVSCredentials() sets to ErrorHandling.
-      } else if (notification.result === "abort" && notification.remoteId === 1 && notification.sessionId === "N/A") {
+      if (notification.result === "abort" && notification.remoteId === 1 && notification.sessionId === "N/A") {
         console.warn("App VoiceControl.onSessionEnd got abort for remoteId:1 sessionId:N/A, treating it as a signal to force Consent screen.")
         if (Router.getActiveHash() != "AlexaLoginScreen" && Router.getActiveHash() === "menu" && !Router.isNavigating()) {
           console.log("Routing to Alexa login page - session abort remoteId:1 sessionId:N/A");
@@ -2373,41 +1681,48 @@ export default class App extends Router.App {
         this.tag('VoiceMicOverlay').setStreaming(false);
       }
     });
-  }
+	}
 
-  _handleAlexaError(visibility) {
-    this.tag("Failscreen1").alpha = visibility
-    this.tag("Widgets").visible = !visibility;
-    this.tag("Pages").visible = !visibility;
-  }
-
-  jumpToRoute(route) {
-    if (GLOBALS.topmostApp != GLOBALS.selfClientName) {
-      appApi.exitApp(GLOBALS.topmostApp).catch(err => {
-        console.log("jumpToRoute err: " + err)
-      });
-      Storage.set("lastVisitedRoute", route);// incase any state change event tries to navigate, it need to be navigated to alexa requested route
-      GLOBALS.LastvisitedRoute= route
-      Router.navigate(route);
-    } else {
-      if (!Router.isNavigating()) {
-        if (Router.getActiveHash() === "dtvplayer") { //exit scenario for dtv player
-          dtvApi
-            .exitChannel()
-            .then((res) => {
-              console.log("exit channel: ", JSON.stringify(res));
-            })
-            .catch((err) => {
-              console.log("failed to exit channel: ", JSON.stringify(err));
-            });
-          if (Router.getActiveWidget()) {
-            Router.getActiveWidget()._setState("IdleState");
-          }
-        }
-        Storage.set("lastVisitedRoute", route);
-        Router.navigate(route);
-        GLOBALS.LastvisitedRoute= route
-      }
-    }
-  }
+	jumpToRoute(route) {
+		const targetApp = GLOBALS.topmostApp;
+		if (targetApp != GLOBALS.selfclientAppName) {
+			AppManager.get().closeApp(targetApp).then(() => {
+				this.LOG("closeApp success for: " + targetApp)
+				AppManager.get().terminateApp(targetApp).then(() => {
+					this.LOG("terminateApp success after closeApp for: " + targetApp)
+				}).catch(err => {
+					this.ERR("terminateApp err after closeApp: " + JSON.stringify(err))
+				});
+			}).catch(err => {
+				this.ERR("closeApp err for " + targetApp + ": " + JSON.stringify(err))
+				AppManager.get().terminateApp(targetApp).then(() => {
+					this.LOG("terminateApp success after closeApp failure for: " + targetApp)
+				}).catch(termErr => {
+					this.ERR("terminateApp err after closeApp failure for " + targetApp + ": " + JSON.stringify(termErr))
+				});
+			});
+			Storage.set("lastVisitedRoute", route); // incase any state change event tries to navigate, it need to be navigated to alexa requested route
+			GLOBALS.LastvisitedRoute = route
+			Router.navigate(route);
+		} else {
+			if (!Router.isNavigating()) {
+				if (Router.getActiveHash() === "dtvplayer") { //exit scenario for dtv player
+					dtvApi
+						.exitChannel()
+						.then((res) => {
+							this.LOG("exit channel: " + JSON.stringify(res));
+						})
+						.catch((err) => {
+							this.ERR("failed to exit channel: " + JSON.stringify(err));
+						});
+					if (Router.getActiveWidget()) {
+						Router.getActiveWidget()._setState("IdleState");
+					}
+				}
+				Storage.set("lastVisitedRoute", route);
+				Router.navigate(route);
+				GLOBALS.LastvisitedRoute = route
+			}
+		}
+	}
 }

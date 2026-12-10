@@ -26,6 +26,14 @@ import TTSApi from '../../api/TTSApi';
 import UserSettingsApi from '../../api/UserSettingsApi';
 
 export default class TTSScreen extends Lightning.Component {
+    constructor(...args) {
+        super(...args);
+        this.INFO = console.info;
+        this.LOG = console.log;
+        this.ERR = console.error;
+        this.WARN = console.warn;
+    }
+
     _onChanged() {
         this.widgets.menu.updateTopPanelText(Language.translate('Settings  Other Settings  Advanced Settings  TTS'));
     }
@@ -113,10 +121,10 @@ export default class TTSScreen extends Lightning.Component {
     refreshEnableButtonState() {
         this.ttsApi.isttsenabled()
             .then(ttsApiIsEnabled => {
-                this.userSettingsApi.getVoiceGuidance()
+                UserSettingsApi.getVoiceGuidance()
                     .then(userSettingsApiIsEnabled => {
                         this.ttsSupport = ttsApiIsEnabled && userSettingsApiIsEnabled;
-                        console.log(`TTS API: ${ttsApiIsEnabled} US: ${userSettingsApiIsEnabled}`)
+                        this.LOG("TTS API: " + JSON.stringify(ttsApiIsEnabled) + " US: " + JSON.stringify(userSettingsApiIsEnabled))
                         if (this.ttsSupport === true) {
                             this.tag('Enable.Button').src = Utils.asset('images/settings/ToggleOnOrange.png');
                         }
@@ -154,10 +162,7 @@ export default class TTSScreen extends Lightning.Component {
         this._setState('Endpoint')
 
         this.ttsApi = new TTSApi();
-        this.userSettingsApi = new UserSettingsApi();
-
         this.ttsApi.activate();
-        this.userSettingsApi.activate();
 
         this.textCollection = '';
     }
@@ -183,11 +188,11 @@ export default class TTSScreen extends Lightning.Component {
     toggleTTS() {
         if(this.ttsSupport) {
             this.ttsApi.enabletts(false);
-            this.userSettingsApi.setVoiceGuidance(false);
+            UserSettingsApi.setVoiceGuidance(false);
         }
         else {
             this.ttsApi.enabletts(true);
-            this.userSettingsApi.setVoiceGuidance(true);
+            UserSettingsApi.setVoiceGuidance(true);
         }
     }
 
@@ -248,7 +253,7 @@ export default class TTSScreen extends Lightning.Component {
                     this.textCollection = this.textCollection.substring(0, this.textCollection.length - 1);
                     this.tag('EndpointText').text.text = this.textCollection;
                   } else if (key === '#@!' || key === 'abc' || key === 'áöû' || key === 'shift') {
-                    console.log('no saving')
+                    this.LOG("no saving")
                   } else if (key === 'Space') {
                     this.textCollection += ' '
                     this.tag('EndpointText').text.text = this.textCollection;

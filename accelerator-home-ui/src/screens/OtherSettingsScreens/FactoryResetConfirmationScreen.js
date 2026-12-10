@@ -18,20 +18,24 @@
  **/
 import { Lightning, Utils, Router, Language } from '@lightningjs/sdk'
 import AppApi from '../../api/AppApi'
-import BluetoothApi from '../../api/BluetoothApi'
 import { CONFIG,GLOBALS } from '../../Config/Config'
-import WiFi from '../../api/WifiApi'
-import AlexaApi from '../../api/AlexaApi.js';
 import RCApi from '../../api/RemoteControl'
 import Warehouse from '../../api/WarehouseApis.js'
 
 const appApi = new AppApi()
-const _btApi = new BluetoothApi()
 
 /**
  * Class for Reboot Confirmation Screen.
  */
 export default class RebootConfirmationScreen extends Lightning.Component {
+    constructor(...args) {
+        super(...args);
+        this.INFO = console.info;
+        this.LOG = console.log;
+        this.ERR = console.error;
+        this.WARN = console.warn;
+    }
+
     pageTransition() {
         return 'left'
     }
@@ -69,8 +73,24 @@ export default class RebootConfirmationScreen extends Lightning.Component {
                         fontSize: 25,
                     },
                 },
+                Note: {
+                    x: 0,
+                    y: 180,
+                    mountX: 0.5,
+                    w: 1400,
+                    text: {
+                        text: Language.translate("Please manually reset the remote control by following the instructions in its user manual."),
+                        fontFace: CONFIG.language.font,
+                        fontSize: 20,
+                        textColor: 0xFFFFCC00,
+                        textAlign: 'center',
+                        maxLines: 2,
+                        wordWrap: true,
+                        wordWrapWidth: 1400,
+                    },
+                },
                 Buttons: {
-                    x: 100, y: 200, w: 440, mountX: 0.5, h: 50,
+                    x: 100, y: 235, w: 440, mountX: 0.5, h: 50,
                     Confirm: {
                         x: 0, w: 200, mountX: 0.5, h: 50, rect: true, color: 0xFFFFFFFF,
                         Title: {
@@ -101,11 +121,11 @@ export default class RebootConfirmationScreen extends Lightning.Component {
                     },
                 },
                 BorderBottom: {
-                    x: 0, y: 300, w: 1558, h: 3, rect: true, mountX: 0.5,
+                    x: 0, y: 335, w: 1558, h: 3, rect: true, mountX: 0.5,
                 },
                 Loader: {
                     x: 0,
-                    y: 150,
+                    y: 170,
                     mountX: 0.5,
                     w: 90,
                     h: 90,
@@ -115,10 +135,6 @@ export default class RebootConfirmationScreen extends Lightning.Component {
                 },
             }
         }
-    }
-
-    _init() {
-        this.AppApi = new AppApi()
     }
 
     _focus() {
@@ -131,12 +147,16 @@ export default class RebootConfirmationScreen extends Lightning.Component {
 
 
     _firstEnable() {
-        this.AppApi.checkStatus(Warehouse.get().callsign).then(resp => {
-            console.log("FactoryReset: warehouse plugin status : ", resp[0].status);
-            if (resp[0].status != 'activated') {
-                Warehouse.get().activate().catch(err => {
-                    console.error("FactoryReset: warehouse plugin activation failed; feature may not work.");
-                });
+        appApi.checkStatus(Warehouse.get().callsign).then(resp => {
+            if (resp && resp[0] && resp[0].state) {
+                this.LOG("FactoryReset: warehouse plugin state: " + JSON.stringify(resp[0].state));
+                if (resp[0].state !== 'activated') {
+                    Warehouse.get().activate().catch(err => {
+                        this.ERR("FactoryReset: warehouse plugin activation failed; feature may not work." + JSON.stringify(err));
+                    });
+                }
+            } else {
+                this.WARN("FactoryReset: unexpected checkStatus response: " + JSON.stringify(resp));
             }
         });
     }
@@ -148,54 +168,44 @@ export default class RebootConfirmationScreen extends Lightning.Component {
     }
 
     async _performFactoryReset() {
-        // Deactivate SmartScreen instance to prevent overlay when Auth is revoked.
-        AlexaApi.get().disableSmartScreen();
-        if(GLOBALS.AlexaAvsstatus){AlexaApi.get().resetAVSCredentials();}
-        AlexaApi.get().setAlexaAuthStatus("AlexaAuthPending");
-        let getsuportedmode = await appApi.getSupportedAudioPorts();
-        for (let i = 0; i < getsuportedmode.supportedAudioPorts.length; i++) {
-            if(getsuportedmode.supportedAudioPorts[i] != 'SPDIF0'){
-            let rsbass = await appApi.resetBassEnhancer(getsuportedmode.supportedAudioPorts[i]).catch((err) =>{ console.log("resetBassEnhancer",err)});
-            if (rsbass.success != true) { console.log("resetBassEnhancer",rsbass)}//throw new Error(rsbass); }//{Promise.reject(false); return}
-            let rsDialog = await appApi.resetDialogEnhancement(getsuportedmode.supportedAudioPorts[i]).catch((err) =>{ console.log("resetDialogEnhancement",err)})//{Promise.reject(JSON.stringify(err))});
-            if (rsDialog.success != true) { console.log("resetDialogEnhancement",rsDialog) }
-            let rsVirtualizer = await appApi.resetSurroundVirtualizer(getsuportedmode.supportedAudioPorts[i]).catch(err =>{ console.log("resetSurroundVirtualizer",err)});
-            if (rsVirtualizer.success != true) { console.log("resetSurroundVirtualizer",rsVirtualizer) }
-            let rsvolumelvel = await appApi.resetVolumeLeveller(getsuportedmode.supportedAudioPorts[i]).catch(err =>{ console.log("resetVolumeLeveller",err)});
-            if (rsvolumelvel.success != true) { console.log("resetVolumeLeveller",rsvolumelvel) }
+        await RCApi.get().factoryReset().catch(err => this.ERR("error while resetting remote control" + JSON.stringify(err)));
+        let rsactivitytime = await appApi.resetInactivityTime().catch(err => { this.ERR("resetInactivityTime" + JSON.stringify(err)) });
+        if (rsactivitytime != null) { this.LOG("rsactivitytime" + JSON.stringify(rsactivitytime)) }
+        try {
+            localStorage.clear();
+            this.LOG("localStorage cleared successfully");
+        }
+        catch (err) {
+            this.ERR("Error clearing localStorage: " + JSON.stringify(err));
+        }
+        await appApi.clearCache().catch(err => { this.ERR("clearCache error: " + JSON.stringify(err)) })
+        // Ensure Warehouse plugin is activated before calling resetDevice.
+        let warehouseStatus = await appApi.checkStatus(Warehouse.get().callsign);
+        let isActivated = warehouseStatus && warehouseStatus[0] && warehouseStatus[0].state === 'activated';
+        if (!isActivated) {
+            if (!warehouseStatus || !warehouseStatus[0] || !warehouseStatus[0].state) {
+                this.WARN("FactoryReset: checkStatus returned unexpected response: " + JSON.stringify(warehouseStatus) + "; attempting activation.");
+            } else {
+                this.LOG("FactoryReset: Warehouse state is '" + warehouseStatus[0].state + "'; activating.");
+            }
+            let activationSuccess = await Warehouse.get().activate().then(() => true).catch(err => {
+                this.ERR("FactoryReset: warehouse activation failed: " + JSON.stringify(err));
+                return false;
+            });
+            if (!activationSuccess) {
+                this.ERR("FactoryReset: cannot proceed without Warehouse plugin.");
+                this.tag("Title").text.text = Language.translate("Factory Reset");
+                this.tag("Info").text.text = Language.translate("Factory Reset failed. Please try again.");
+                this._setState('Confirm');
+                return;
             }
         }
-        let btActivate = await _btApi.btactivate().then(result => console.log("Btactivate",result)).catch(err=> console.log(`error while activating bluetooth`))
-        let getPairedDevices = await _btApi.getPairedDevices().then(res=>res).catch(err => 0)
-        console.log("getpairedDevices", getPairedDevices)
-        for(let i=0 ; i<getPairedDevices.length; i++){
-            if(getPairedDevices.length > 0){
-                let btunpair =  await _btApi.unpair(getPairedDevices[i].deviceId).catch(err => { console.log("btunpair",err) });
-                if(btunpair.success != true){ console.log("btunpair",btunpair) }
-            }
-        }
-        await RCApi.get().activate().then(()=>{ RCApi.get().factoryReset(); }).catch(err => console.log(`error while resetting remote control`));
-        let contollerStat = await appApi.checkStatus("Monitor")
-        for(let i=0; i< contollerStat[0].configuration.observables.length; i++){
-            let monitorstat = await appApi.monitorStatus(contollerStat[0].configuration.observables[i].callsign).catch(err =>{ console.log("monitorStatus",err) });
-            if(monitorstat.length < 0){ console.log("monitorStatus",monitorstat) }
-        }
-        // warehouse apis
-        await Warehouse.get().internalReset().catch(err => { console.error("internalReset",err) });
-        await Warehouse.get().isClean().catch(err => { console.error("isClean",err) });
-        await Warehouse.get().lightReset().catch(err => { console.error("lightReset",err)});
-        await Warehouse.get().resetDevice().catch(err => { console.error("resetDevice",err) });
-
-        let rsactivitytime = await appApi.resetInactivityTime().catch(err => { console.error("resetInactivityTime",err) });
-        if (rsactivitytime.success != true) { console.log("rsactivitytime",rsactivitytime) }
-        let clearLastDeepSleepReason = await appApi.clearLastDeepSleepReason().catch(err => { console.error("clearLastDeepSleepReason",err) });
-        if (clearLastDeepSleepReason.success != true) { console.log("clearLastDeepSleepReason",clearLastDeepSleepReason) }
-        let clearSSID = await WiFi.get().clearSSID().catch(err =>  { console.error("clearSSID",err) });
-        if (clearSSID.success != true)  { console.log("clearSSID",clearSSID) }
-        let wifidisconnect = await WiFi.get().disconnect().catch(err =>{ console.error("wifidisconnect",err) });
-        if (wifidisconnect.success != true) { console.log("wifidisconnect",wifidisconnect) }
-        await appApi.clearCache().catch(err => { console.error("clearCache error: ", err)})
-        await appApi.reboot("User Trigger").then(result => { console.log('device rebooting' + JSON.stringify(result))})
+        await Warehouse.get().resetDevice().catch(err => {
+            this.ERR("resetDevice" + JSON.stringify(err));
+            this.tag("Title").text.text = Language.translate("Factory Reset");
+            this.tag("Info").text.text = Language.translate("Factory Reset failed. Please try again.");
+            this._setState('Confirm');
+        });
     }
 
     static _states() {

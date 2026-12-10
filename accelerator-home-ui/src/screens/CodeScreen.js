@@ -16,15 +16,21 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  **/
-import { Lightning, Router, Utils, Language, Storage } from '@lightningjs/sdk'
-import { CONFIG, GLOBALS } from '../Config/Config'
+import { Lightning, Router, Utils, Language } from '@lightningjs/sdk'
+import { CONFIG } from '../Config/Config'
 import ThunderJS from 'ThunderJS'
-import AlexaApi from '../api/AlexaApi'
-import { Metrics } from '@firebolt-js/sdk'
 
 var thunder = ThunderJS(CONFIG.thunderConfig);
 
 export default class CodeScreen extends Lightning.Component {
+    constructor(...args) {
+        super(...args);
+        this.INFO = console.info;
+        this.LOG = console.log;
+        this.ERR = console.error;
+        this.WARN = console.warn;
+    }
+
     static _template() {
         return {
             Wrapper: {
@@ -98,47 +104,7 @@ export default class CodeScreen extends Lightning.Component {
         this._setState('Description')
     }
     _focus() {
-        if (AlexaApi.get().checkAlexaAuthStatus() !== "AlexaUserDenied") {
-            thunder.Controller.activate({ callsign: "org.rdk.VoiceControl" }).then(res => {
-                if (Storage.get("alexaOTPReset")) {
-                    if(GLOBALS.AlexaAvsstatus){AlexaApi.get().resetAVSCredentials();}
-                    Storage.remove("alexaOTPReset");
-                }
-                thunder.on("org.rdk.VoiceControl", 'onServerMessage', notification => {
-                    console.log("VoiceControl.onServerMessage Notification: ", notification)
-                    this.VoiceControlData = notification
-                    if (notification.xr_speech_avs.url != undefined) {
-                        this.tag('Description').text.text = Language.translate('Enter the code at') + ` ${notification.xr_speech_avs.url}`
-                    } else {
-                        this.tag('Description').text.text = Language.translate('Fetching authorization code')
-                    }
-                    this.tag("Description2").visible = true
-                    if (notification.xr_speech_avs.code != undefined) {
-                        this.tag("Description2").text.text = `${notification.xr_speech_avs.code}`
-                    } else {
-                        this.tag("Description2").text.text = Language.translate('Please wait')
-                    }
-                    if (notification.xr_speech_avs.state === "refreshed") {
-                        // DAB Demo Work Around - show Alexa Error screens only after Auth is succeeded.
-                        AlexaApi.get().setAlexaAuthStatus("AlexaHandleError");
-                        AlexaApi.get().enableSmartScreen();
-                        Router.navigate("SuccessScreen");
-                    }
-                    else if ((notification.xr_speech_avs.state === "uninitialized") || (notification.xr_speech_avs.state === "authorizing")) {
-                        console.log("notification state is uninitialised")
-                        AlexaApi.get().setAlexaAuthStatus("AlexaAuthPending")
-                    } else if (notification.xr_speech_avs.state === "unrecoverable error") {
-                        console.log("notification state is unrecoverable error")
-                        // Could be AUTH token Timeout; refresh it.
-                        Router.navigate("FailureScreen")
-                    }
-                })
-            }).catch(err => {
-                console.log("VoiceControl Plugin Activation ERROR!: ", err)
-                Metrics.error(Metrics.ErrorType.OTHER, 'PluginError', "Thunder Controller.activate Voice Error"+JSON.stringify(err), false, null)
-            })
-            this._setState('Description')
-        }
+        // TODO: Implement focus logic when voice integration is done
     }
 
     _active() {

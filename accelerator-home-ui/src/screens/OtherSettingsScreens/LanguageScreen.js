@@ -18,20 +18,18 @@
  **/
 import { Language, Lightning, Router } from '@lightningjs/sdk'
 import LanguageItem from '../../items/LanguageItem'
-import { availableLanguages, availableLanguageCodes, CONFIG } from '../../Config/Config'
-import AppApi from '../../api/AppApi';
-import RDKShellApis from '../../api/RDKShellApis';
-import AlexaApi from '../../api/AlexaApi';
-import thunderJS from 'ThunderJS';
-import { GLOBALS } from '../../Config/Config'
-import FireBoltApi from '../../api/firebolt/FireBoltApi';
-import { Metrics } from '@firebolt-js/manage-sdk';
-
-const appApi = new AppApi()
-const thunder = thunderJS(CONFIG.thunderConfig)
-const loader = 'Loader'
+import { availableLanguages, availableLanguageCodes } from '../../Config/Config'
+import UserSettingsApi from '../../api/UserSettingsApi';
 
 export default class LanguageScreen extends Lightning.Component {
+
+  constructor(...args) {
+    super(...args);
+    this.INFO = console.info;
+    this.LOG = console.log;
+    this.ERR = console.error;
+    this.WARN = console.warn;
+  }
 
   _onChanged() {
     this.widgets.menu.updateTopPanelText(Language.translate('Settings  Other Settings  Language'));
@@ -69,11 +67,6 @@ export default class LanguageScreen extends Lightning.Component {
   }
 
   _active() {
-    if ("ResidentApp" !== GLOBALS.selfClientName) {
-      this.OnLanguageChangedfirebolt = FireBoltApi.get().localization.listen("languageChanged", value => {
-        console.log('language changed successfully', value)
-      })
-    }
     this._Languages = this.tag('LanguageScreenContents.Languages')
     this._Languages.h = availableLanguages.length * 90
     this._Languages.tag('List').h = availableLanguages.length * 90
@@ -86,17 +79,6 @@ export default class LanguageScreen extends Lightning.Component {
         item: item,
       }
     })
-    appApi.deactivateResidentApp(loader)
-    RDKShellApis.moveToFront(GLOBALS.selfClientName)
-    RDKShellApis.setFocus(GLOBALS.selfClientName).then(result => {
-      console.log('LanguageScreen: ResidentApp moveToFront Success');
-      RDKShellApis.getVisibility(GLOBALS.selfClientName).then(visible => {
-        if (!visible) RDKShellApis.setVisibility(GLOBALS.selfClientName, true);
-      })
-    }).catch(err => {
-      console.log('LanguageScreen: Error', err);
-      Metrics.error(Metrics.ErrorType.OTHER, "AppLangugaeError", 'Thunder RDKShell setFocus Error' + JSON.stringify(err), false, null)
-    });
   }
 
   _focus() {
@@ -126,29 +108,8 @@ export default class LanguageScreen extends Lightning.Component {
         _handleEnter() {
           if (Language.get() !== availableLanguages[this._Languages.tag('List').index]) {
             let updatedLanguage = availableLanguageCodes[availableLanguages[this._Languages.tag('List').index]]
-            if (AlexaApi.get().checkAlexaAuthStatus() === "AlexaHandleError") {
-              AlexaApi.get().getAlexaDeviceSettings();
-              thunder.on('org.rdk.VoiceControl', 'onServerMessage', notification => {
-                if (notification.xr_speech_avs.deviceSettings.currentLocale.toString() != updatedLanguage) {
-                  for (let i = 0; i < notification.xr_speech_avs.deviceSettings.supportedLocales.length; i++) {
-                    if (updatedLanguage === notification.xr_speech_avs.deviceSettings.supportedLocales[i].toString()) {
-                      AlexaApi.get().updateDeviceLanguageInAlexa(updatedLanguage)
-                    }
-                  }
-                }
-              })
-            }
-            if ("ResidentApp" === GLOBALS.selfClientName) {
-              appApi.setUILanguage(updatedLanguage)
-            } else {
-              FireBoltApi.get().localization.setlanguage(availableLanguages[this._Languages.tag('List').index]).then(res => console.log("sucess language set ::::", res))
-            }
+            UserSettingsApi.setPresentationLanguage(updatedLanguage)
             localStorage.setItem('Language',availableLanguages[this._Languages.tag('List').index])
-            let path = location.pathname.split('index.html')[0]
-            let url = path.slice(-1) === '/' ? "static/loaderApp/index.html" : "/static/loaderApp/index.html"
-            let notification_url = location.origin + path + url
-            appApi.launchResident(notification_url, loader).catch(err => {console.error("error while launching loader url in resident app", err) })
-            RDKShellApis.setVisibility(GLOBALS.selfClientName, false)
             location.reload();
           }
         }

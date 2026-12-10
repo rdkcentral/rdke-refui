@@ -18,7 +18,6 @@
  **/
 import OtherSettingsScreen from '../screens/OtherSettingsScreens/OtherSettingsScreen'
 import SleepTimerScreen from '../screens/SleepTimerScreen'
-import EnergySaverScreen from '../screens/OtherSettingsScreens/EnergySavingsScreen'
 import LanguageScreen from '../screens/OtherSettingsScreens/LanguageScreen'
 import PrivacyScreen from '../screens/OtherSettingsScreens/PrivacyScreen'
 import PrivacyPolicyScreen from '../screens/OtherSettingsScreens/PrivacyPolicyScreen'
@@ -26,17 +25,13 @@ import AdvancedSettingsScreen from '../screens/OtherSettingsScreens/AdvancedSett
 import TTSScreen from '../screens/OtherSettingsScreens/TTSScreen'
 import DeviceScreen from '../screens/OtherSettingsScreens/DeviceScreen'
 import DeviceInformationScreen from '../screens/OtherSettingsScreens/DeviceInformationScreen'
+import FriendlyNameScreen from '../screens/OtherSettingsScreens/FriendlyNameScreen'
 import FirmwareScreen from '../screens/OtherSettingsScreens/FirmwareScreen'
 import RebootConfirmationScreen from '../screens/OtherSettingsScreens/RebootConfirmationScreen'
 import TimeZone from '../screens/OtherSettingsScreens/TimeZone'
 import TimeItems from '../items/TimeItems'
 import FactoryResetConfirmationScreen from '../screens/OtherSettingsScreens/FactoryResetConfirmationScreen'
 import SreenSaverScreen from '../screens/ScreenSaverTimer'
-import SecurityPinScreen from '../api/firebolt/provider/SecurityPinScreen'
-import KeyboardScreen from '../api/firebolt/provider/KeyboardScreen'
-import AcknowledgeScreen from '../api/firebolt/provider/AcknowledgeScreen'
-
-
 
 export default {
   otherSettingsRoutes: [
@@ -51,11 +46,6 @@ export default {
       widgets: ['Menu', 'Volume', "AppCarousel"],
     },
     {
-      path: 'settings/other/energy',
-      component: EnergySaverScreen,
-      widgets: ['Menu', 'Volume', "AppCarousel"],
-    },
-    {
       path: 'settings/other/language',
       component: LanguageScreen,
       widgets: ['Menu', 'Volume', "AppCarousel"],
@@ -65,19 +55,6 @@ export default {
       component: PrivacyScreen,
       widgets: ['Menu', 'Volume', "AppCarousel"]
     },
-    {
-      path: "settings/other/SecurityPinScreen",
-      component: SecurityPinScreen,
-    },
-    {
-      path: "settings/other/KeyboardScreen",
-      component: KeyboardScreen,
-    },
-    {
-      path: "settings/other/AcknowledgeScreen",
-      component: AcknowledgeScreen,
-    },
-
     {
       path: 'settings/advanced',
       component: AdvancedSettingsScreen,
@@ -96,6 +73,11 @@ export default {
     {
       path: 'settings/advanced/device/info',
       component: DeviceInformationScreen,
+      widgets: ['Menu', 'Volume', "AppCarousel"],
+    },
+    {
+      path: 'settings/advanced/device/name',
+      component: FriendlyNameScreen,
       widgets: ['Menu', 'Volume', "AppCarousel"],
     },
     {

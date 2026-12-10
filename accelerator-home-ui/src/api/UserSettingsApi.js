@@ -18,38 +18,16 @@
  **/
 import ThunderJS from 'ThunderJS';
 import { CONFIG } from '../Config/Config'
-import { Metrics } from '@firebolt-js/sdk';
 
 const thunder = ThunderJS(CONFIG.thunderConfig)
 const callsign = 'org.rdk.UserSettings'
-const errorName = 'UserSettingsError'
 
-export default class UserSettingsApi {
-    activate() {
-        return new Promise((resolve, reject) => {
-            thunder.Controller.activate({ callsign: callsign })
-                .then(() => {
-                    resolve(true)
-                })
-                .catch(err => {
-                    console.log('Error Activation', err)
-                    Metrics.error(Metrics.ErrorType.OTHER, errorName, `Error while Thunder Controller ${callsign} activate ${JSON.stringify(err)}`, false, null)
-                    reject(err)
-                })
-        })
-    }
-    deactivate() {
-        return new Promise((resolve, reject) => {
-            thunder.Controller.deactivate({ callsign: callsign })
-                .then(() => {
-                    resolve(true)
-                })
-                .catch(err => {
-                    console.log('Error Deactivation', err)
-                    Metrics.error(Metrics.ErrorType.OTHER, errorName, `Error while Thunder Controller ${callsign} deactivate ${JSON.stringify(err)}`, false, null)
-                    reject(err)
-                })
-        })
+class UserSettingsApi {
+    constructor() {
+        this.INFO = console.info;
+        this.LOG = console.log;
+        this.ERR = console.error;
+        this.WARN = console.warn;
     }
 
     setVoiceGuidance(enable) {
@@ -62,12 +40,11 @@ export default class UserSettingsApi {
               resolve(true)
             })
             .catch(err => {
-              console.log('Error enable', err)
-              Metrics.error(Metrics.ErrorType.OTHER, "PluginError", "Error in Thunder UserSettings setVoiceGuidance " + JSON.stringify(err), false, null)
+              this.ERR("Error enable " + JSON.stringify(err))
               resolve(false)
             })
         })
-      }
+    }
 
     getVoiceGuidance() {
         return new Promise((resolve) => {
@@ -77,11 +54,34 @@ export default class UserSettingsApi {
               resolve(result)
             })
             .catch(err => {
-              console.log('Error enable', err)
-              Metrics.error(Metrics.ErrorType.OTHER, "PluginError", "Error in Thunder UserSettings getVoiceGuidance " + JSON.stringify(err), false, null)
+              this.ERR("Error enable " + JSON.stringify(err))
               resolve(false)
             })
         })
     }
 
+    setPresentationLanguage(updatedLanguage) {
+      return new Promise((resolve) => {
+        thunder.call(callsign, 'setPresentationLanguage', { "presentationLanguage": updatedLanguage }).then(result => {
+          resolve(result)
+        }).catch(err => {
+          this.ERR('UserSettingsApi setPresentationLanguage failed:' + JSON.stringify(err))
+          resolve(false)
+        })
+      })
+    }
+
+    getPresentationLanguage() {
+      return new Promise((resolve) => {
+        thunder.call(callsign, 'getPresentationLanguage').then(result => {
+          resolve(result)
+        }).catch(err => {
+          this.ERR('UserSettingsApi getPresentationLanguage failed:' + JSON.stringify(err))
+          resolve(false)
+        })
+      })
+    }
 }
+
+const userSettingsApi = new UserSettingsApi()
+export default userSettingsApi

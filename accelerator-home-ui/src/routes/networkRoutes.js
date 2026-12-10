@@ -26,6 +26,7 @@ import NetworkInterfaceScreen from "../screens/OtherSettingsScreens/NetworkInter
 import WifiPairingScreen from "../screens/WiFiPairingScreen"
 import WiFiScreen from "../screens/WifiScreen"
 import RCVolumeInfoScreen from '../screens/RcInformationScreen'
+import AppCatalogLoginComponent from '../screens/AppCatalogLoginComponent'
 
 const networkRoutes = [
     {
@@ -51,7 +52,7 @@ const networkRoutes = [
     {
         path: 'settings/network/interface/wifi/connect',
         component: WifiPairingScreen,
-        widgets: ['Volume', "AppCarousel"]
+        widgets: ['Volume','Fail', "AppCarousel"]
     },
     {
         path: 'settings/network/interface/wifi/another',
@@ -72,6 +73,11 @@ const networkRoutes = [
         path: 'settings/bluetooth/RCVolumeInfoScreen',
         component: RCVolumeInfoScreen,
         widgets: ["Menu",'Volume', "Fail","AppCarousel"] 
+    },
+    {
+        path: 'settings/appcataloglogin',
+        component: AppCatalogLoginComponent,
+        widgets: ['Volume', 'AppCarousel']
     }
 ]
 

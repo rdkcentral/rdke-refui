@@ -17,8 +17,7 @@
  * limitations under the License.
  **/
 import ThunderJS from 'ThunderJS';
-import { CONFIG } from '../Config/Config'
-import { Metrics } from '@firebolt-js/sdk';
+import { CONFIG } from '../Config/Config';
 
 export default class PersistentStoreApi {
   constructor() {
@@ -29,9 +28,10 @@ export default class PersistentStoreApi {
     this._events = new Map();
     this.callsign = "org.rdk.PersistentStore";
     this.thunder = ThunderJS(CONFIG.thunderConfig);
-    this.INFO = function () { };
-    this.LOG = function () { };
+    this.INFO = console.info;
+    this.LOG = console.log;
     this.ERR = console.error;
+    this.WARN = console.warn;
 
     PersistentStoreApi.instance = this;
   }
@@ -42,50 +42,9 @@ export default class PersistentStoreApi {
     return PersistentStoreApi.instance;
   }
 
-  registerEvent(eventId, callback) {
-    this._events.set(eventId, callback)
-  }
-  activate() {
-    return new Promise((resolve, reject) => {
-      this.INFO("PersistentStoreApi: activate.");
-      this.thunder.Controller.activate({ callsign: this.callsign }).then(() => {
-        this.thunder.on(this.callsign, 'onStorageExceeded', notification => {
-          if (this._events.has('onStorageExceeded')) {
-            this._events.get('onStorageExceeded')(notification);
-          } else {
-            this.INFO('PersistentStoreApi: onStorageExceeded ' + JSON.stringify(notification));
-          }
-        });
-        this.thunder.on(this.callsign, 'onValueChanged', notification => {
-          if (this._events.has('onValueChanged')) {
-            this._events.get('onValueChanged')(notification);
-          } else {
-            this.INFO('PersistentStoreApi: onValueChanged ' + JSON.stringify(notification));
-          }
-        });
-        resolve(true);
-      }).catch(err => {
-        this.ERR('PersistentStoreApi: Error Activation ', err);
-        Metrics.error(Metrics.ErrorType.OTHER,"PersistentStoreApiError", "Error while Thunder Controller PersistentStore activate "+JSON.stringify(err), false, null)
-        reject(err);
-      })
-    })
-  }
-  deactivate() {
-    return new Promise((resolve, reject) => {
-      this.thunder.Controller.deactivate({ callsign: this.callsign }).then(() => {
-        this.INFO("PersistentStoreApi: deactivated successfully.")
-        resolve(true)
-      }).catch(err => {
-        this.ERR('PersistentStoreApi: Error deactivation ' + JSON.stringify(err));
-        Metrics.error(Metrics.ErrorType.OTHER,"PersistentStoreApiError", "Error while Thunder Controller PersistentStore deactivate "+JSON.stringify(err), false, null)
-        reject(err);
-      })
-    })
-  }
   deleteKey(namespace, key) {
     return new Promise((resolve, reject) => {
-      this.INFO("PersistentStoreApi: deleteKey:" + namespace + " & " + key);
+      this.INFO("PersistentStoreApi: deleteKey:" + JSON.stringify(namespace) + " & " + JSON.stringify(key));
       this.thunder.call(this.callsign, 'deleteKey', {
         namespace: namespace,
         key: key
@@ -94,20 +53,18 @@ export default class PersistentStoreApi {
         resolve(result);
       }).catch(err => {
         this.ERR("PersistentStoreApi: deleteKey error:" + JSON.stringify(err));
-        Metrics.error(Metrics.ErrorType.OTHER,"PersistentStoreApiError", "Error in Thunder PersistentStore deleteKey "+JSON.stringify(err), false, null)
         reject(err);
       });
     })
   }
   deleteNamespace(namespace) {
     return new Promise((resolve, reject) => {
-      this.INFO("PersistentStoreApi: deleteNamespace params:", namespace);
+      this.INFO("PersistentStoreApi: deleteNamespace params:" + JSON.stringify(namespace));
       this.thunder.call(this.callsign, 'deleteNamespace', { namespace: namespace }).then(result => {
         this.LOG("PersistentStoreApi: deleteNamespace result:" + JSON.stringify(result))
         resolve(result);
       }).catch(err => {
         this.ERR("PersistentStoreApi: deleteNamespace error:" + JSON.stringify(err));
-        Metrics.error(Metrics.ErrorType.OTHER,"PersistentStoreApiError", "Error in Thunder PersistentStore deleteNamespace "+JSON.stringify(err), false, null)
         reject(err);
       });
     })
@@ -119,20 +76,18 @@ export default class PersistentStoreApi {
         resolve(result);
       }).catch(err => {
         this.ERR("PersistentStoreApi: flushCache error:" + JSON.stringify(err));
-        Metrics.error(Metrics.ErrorType.OTHER,"PersistentStoreApiError", "Error in Thunder PersistentStore flushCache "+JSON.stringify(err), false, null)
         reject(err);
       });
     })
   }
   getKeys(namespace) {
     return new Promise((resolve, reject) => {
-      this.INFO("PersistentStoreApi: getKeys params:", namespace);
+      this.INFO("PersistentStoreApi: getKeys params:" + JSON.stringify(namespace));
       this.thunder.call(this.callsign, 'getKeys', { namespace: namespace }).then(result => {
         this.LOG("PersistentStoreApi: getKeys result: " + JSON.stringify(result))
         resolve(result);
       }).catch(err => {
         this.ERR("PersistentStoreApi: getKeys error:" + JSON.stringify(err));
-        Metrics.error(Metrics.ErrorType.OTHER,"PersistentStoreApiError", "Error in Thunder PersistentStore getKeys "+JSON.stringify(err), false, null)
         reject(err);
       });
     })
@@ -144,7 +99,6 @@ export default class PersistentStoreApi {
         resolve(result);
       }).catch(err => {
         this.ERR("PersistentStoreApi: getNamespaces error:" + JSON.stringify(err));
-        Metrics.error(Metrics.ErrorType.OTHER,"PersistentStoreApiError", "Error in Thunder PersistentStore getNamespaces "+JSON.stringify(err), false, null)
         reject(err);
       });
     })
@@ -156,33 +110,30 @@ export default class PersistentStoreApi {
         resolve(result);
       }).catch(err => {
         this.ERR("PersistentStoreApi: getStorageSize error:" + JSON.stringify(err));
-        Metrics.error(Metrics.ErrorType.OTHER,"PersistentStoreApiError", "Error in Thunder PersistentStore getStorageSize "+JSON.stringify(err), false, null)
         reject(err);
       });
     })
   }
   getValue(namespace, key) {
     return new Promise((resolve, reject) => {
-      this.INFO("PersistentStoreApi: getValue " + namespace + " & " + key);
+      this.INFO("PersistentStoreApi: getValue " + JSON.stringify(namespace) + " & " + JSON.stringify(key));
       this.thunder.call(this.callsign, 'getValue', { namespace: namespace, key: key }).then(result => {
         this.LOG("PersistentStoreApi: getValue result: " + JSON.stringify(result))
         resolve(result);
       }).catch(err => {
         this.ERR("PersistentStoreApi: getValue error:" + JSON.stringify(err));
-        Metrics.error(Metrics.ErrorType.OTHER,"PersistentStoreApiError", "Error in Thunder PersistentStore getValue "+JSON.stringify(err), false, null)
         reject(err);
       });
     })
   }
   setValue(namespace, key, value) {
     return new Promise((resolve, reject) => {
-      this.INFO("PersistentStoreApi: setValue:" + namespace + " & " + key + " & " + value);
+      this.INFO("PersistentStoreApi: setValue:" + JSON.stringify(namespace) + " & " + JSON.stringify(key) + " & " + JSON.stringify(value));
       this.thunder.call(this.callsign, 'setValue', { namespace: namespace, key: key, value: value }).then(result => {
         this.LOG("PersistentStoreApi: setValue result: " + JSON.stringify(result))
         resolve(result);
       }).catch(err => {
         this.ERR("PersistentStoreApi: setValue error:" + JSON.stringify(err));
-        Metrics.error(Metrics.ErrorType.OTHER,"PersistentStoreApiError", "Error in Thunder PersistentStore setValue "+JSON.stringify(err), false, null)
         reject(err);
       });
     })

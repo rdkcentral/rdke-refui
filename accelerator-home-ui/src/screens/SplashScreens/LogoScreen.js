@@ -25,6 +25,14 @@ var appApi = new AppApi();
 let path = '';
 
 export default class LogoScreen extends Lightning.Component {
+    constructor(...args) {
+        super(...args);
+        this.INFO = console.info;
+        this.LOG = console.log;
+        this.ERR = console.error;
+        this.WARN = console.warn;
+    }
+
     static _template() {
         return {
             rect: true,
@@ -57,15 +65,21 @@ export default class LogoScreen extends Lightning.Component {
     pageTransition() {
         return 'right'
     }
-
     async _init() {
         this.btApi = new BluetoothApi()
-        await appApi.getPluginStatus("org.rdk.Bluetooth")
-            .then(()=> this._isBluetoothExist = true)
-            .catch(()=>this._isBluetoothExist = false)
-        await appApi.getPluginStatus("org.rdk.RemoteControl")
-            .then(() =>this._isRCcontrolExist = true)
-            .catch(()=>this._isRCcontrolExist = false)
+    }
+    async _checkPluginExists(pluginName, propertyName) {
+        try {
+            await appApi.getPluginStatus(pluginName);
+            this[propertyName] = true;
+        } catch (err) {
+            this[propertyName] = false;
+        }
+    }
+    async _checkPluginAvailability() {
+        await this._checkPluginExists("org.rdk.Bluetooth", "_isBluetoothExist");
+        await this._checkPluginExists("org.rdk.RemoteControl", "_isRCcontrolExist");
+        this.LOG("Plugin availability check completed - Bluetooth exists:", this._isBluetoothExist, "RC exists:", this._isRCcontrolExist);
     }
 
     checkPath(path) {
@@ -77,7 +91,7 @@ export default class LogoScreen extends Lightning.Component {
 
     _firstEnable() {
         console.timeEnd('PerformanceTest')
-        console.log('Splash Screen timer end - ', new Date().toUTCString())
+        this.LOG('Splash Screen timer end - ' + JSON.stringify(new Date().toUTCString()))
     }
 
     async _focus() {
@@ -97,6 +111,7 @@ export default class LogoScreen extends Lightning.Component {
             this._setState('Next')
             return true;
         }
+        await this._checkPluginAvailability();
 
         if(!this._isBluetoothExist && !this._isRCcontrolExist) {
             this.tag('Error').notify({
@@ -108,15 +123,16 @@ export default class LogoScreen extends Lightning.Component {
             this._setState('Ok')
         } else {
             if(this._isBluetoothExist) {
-                await this.btApi.btactivate().then(res => { console.log("successfully btactivated", res) })
-                .catch(err => console.log(`error in btactivate`))
+                await this.btApi.btactivate().then(res => { this.LOG("successfully btactivated" + JSON.stringify(res)) })
+                .catch(err => this.ERR("error in btactivate" + JSON.stringify(err)))
                 this.btApi.getPairedDevices().then(devices => {
                     if (devices.length > 0 || Storage.get('setup')) {
                         path = this.checkPath(path)
                     }
                 })
-                .catch(() => {
+                .catch((err) => {
                     path = this.checkPath(path)
+                    this.ERR("getPairedDevices error: " + JSON.stringify(err))
                 })
             }
             this._setState('Next')
@@ -126,7 +142,7 @@ export default class LogoScreen extends Lightning.Component {
         Registry.removeEventListener(document, 'keydown', this.handler)
     }
     _handleBack() {
-        console.error("Initial page; cannot go back.");
+        this.ERR("Initial page; cannot go back.");
     }
 
     static _states() {
