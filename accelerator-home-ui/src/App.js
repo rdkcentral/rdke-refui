@@ -67,7 +67,6 @@ import DIALManager from './DIALManager.js';
 var packageManager = new PackageManager();
 import SysSrvApi, { FWUpdateState, FWUpdateAvailableEnum } from './api/SystemServicesApi';
 import MaintMgrApi, { isMaintenanceActive } from './api/MaintenanceMgrApi';
-import VoiceMicOverlay from './overlays/VoiceMicOverlay.js';
 
 var thunder = ThunderJS(CONFIG.thunderConfig);
 var appApi = new AppApi();

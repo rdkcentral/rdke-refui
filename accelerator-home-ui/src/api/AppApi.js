@@ -343,67 +343,6 @@ export default class AppApi {
         return Promise.reject("AppAPI PluginError: " + callsign + ": App not supported on this device | Error: " + JSON.stringify(err));
       }
     }
-<<<<<<< HEAD
-
-    if (!exitInBackground && GLOBALS.Miracastclientdevicedetails.state !== "PLAYING") { //means resident App needs to be launched
-      this.launchResidentApp(GLOBALS.selfClientName, GLOBALS.selfClientName).then(() => {
-        AlexaApi.get().reportApplicationState("menu", true);
-      });
-    }
-
-    //to hide the current app
-    console.log("AppAPI setting visibility of " + callsign + " to false")
-    await RDKShellApis.setVisibility(callsign, false).catch(err => {
-      console.error("AppAPI failed to setVisibility : " + callsign + " ERROR: ", JSON.stringify(err))
-      Metrics.error(Metrics.ErrorType.OTHER, "PluginError", "Error in Thunder RDKShell setVisibility " + JSON.stringify(err), false, null)
-    })
-
-    if (forceDestroy) {
-      if (pluginState != undefined) { // App is a Plugin
-        console.log("AppAPI Force Destroying the app: ", callsign)
-        await RDKShellApis.destroy(callsign).catch(err => {
-          console.error("AppAPI Error in destroying app: " + callsign + " " + JSON.stringify(err));
-          RDKShellApis.kill(callsign).catch(err => {
-            console.error("AppAPI Error in killing app: " + callsign + " " + JSON.stringify(err));
-          })
-        })
-        return Promise.resolve(true);
-      } else if (callsign === "NativeApp" || callsign.includes('application/dac.native')) {
-        await RDKShellApis.kill((callsign.includes('application/dac.native') ? callsign.substring(0, callsign.indexOf(';')) : callsign)).catch(err => {
-          console.error("AppAPI RDKShell kill: " + callsign + " ERROR: ", JSON.stringify(err))
-          Metrics.error(Metrics.ErrorType.OTHER, "PluginError", "Error in Thunder RDKShell kill " + JSON.stringify(err), false, null)
-          return Promise.resolve(false);
-        });
-      }
-    }
-    else {
-      console.log("AppAPI Exiting from App: ", callsign, " depending on platform settings enableAppSuspended: ", Settings.get("platform", "enableAppSuspended"));
-      //enableAppSuspended = true means apps will be suspended by default
-      if (Settings.get("platform", "enableAppSuspended")) {
-        if (pluginState != undefined) { // App is a Plugin
-          await RDKShellApis.suspend(callsign).catch(err => {
-            console.error("AppAPI Error in suspending app: ", callsign, " | trying to destroy the app" + JSON.stringify(err));
-            Metrics.error(Metrics.ErrorType.OTHER, "PluginError", "Error in Thunder RDKShell suspend " + JSON.stringify(err), false, null)
-            RDKShellApis.destroy(callsign);
-          })
-          return Promise.resolve(true)
-        } else if (callsign === "NativeApp" || callsign.includes('application/dac.native')) {
-          // DAC Demo WorkAround; TODO: use suspendApplication instead of kill
-          await RDKShellApis.kill((callsign.includes('application/dac.native') ? callsign.substring(0, callsign.indexOf(';')) : callsign)).catch(err => {
-            console.error("AppAPI Error in kill app: ", callsign, " | trying to destroy the app" + JSON.stringify(err));
-            Metrics.error(Metrics.ErrorType.OTHER, "PluginError", "Error in Thunder RDKShell kill " + JSON.stringify(err), false, null)
-            RDKShellApis.destroy(callsign);
-          })
-          return Promise.resolve(true)
-        }
-      }
-      else {
-        await RDKShellApis.destroy(callsign);
-        return Promise.resolve(true);
-      }
-    }
-=======
->>>>>>> develop
   }
 
   async getNetflixIIDs() {
