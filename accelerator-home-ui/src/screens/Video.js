@@ -34,6 +34,8 @@ export default class Splash extends Lightning.Component {
   _inactive() {
     this.LOG("Inactivevideo - stopping screensaver loop")
     this._looping = false;
+    clearTimeout(this._restartTimeout);
+    this._restartTimeout = null;
     this._restarting = false;
     this._stopWatchdog();
     VideoPlayer.close();
@@ -41,6 +43,9 @@ export default class Splash extends Lightning.Component {
 
   _openScreensaver() {
     this.LOG("Screensaver: opening asset");
+    this._lastTime = 0;
+    this._stallTicks = 0;
+    this._hasPlaybackProgress = false;
     VideoPlayer.open(Utils.asset(SCREENSAVER_ASSET));
   }
 
@@ -64,8 +69,6 @@ export default class Splash extends Lightning.Component {
     if (!this._looping || this._restarting) return;
     this._restarting = true;
     this.LOG("Screensaver: restarting loop (" + reason + ")");
-    this._lastTime = -1;
-    this._stallTicks = 0;
 
     try {
       VideoPlayer.close();
@@ -74,7 +77,8 @@ export default class Splash extends Lightning.Component {
     }
 
     // Let the pipeline settle back to READY before attaching the source again.
-    setTimeout(() => {
+    this._restartTimeout = setTimeout(() => {
+      this._restartTimeout = null;
       this._restarting = false;
       if (this._looping) {
         this._openScreensaver();
@@ -84,18 +88,19 @@ export default class Splash extends Lightning.Component {
 
   _startWatchdog() {
     this._stopWatchdog();
-    this._lastTime = -1;
-    this._stallTicks = 0;
     this._watchdog = setInterval(() => {
       if (!this._looping || this._restarting) return;
       const t = VideoPlayer.currentTime;
       if (typeof t !== "number" || isNaN(t)) return;
       if (t <= this._lastTime) {
+        // A newly opened source may remain at zero while the pipeline starts.
+        if (!this._hasPlaybackProgress) return;
         this._stallTicks++;
         if (this._stallTicks >= STALL_TICKS) {
           this._restartScreensaver("playback stalled at " + t + "s");
         }
       } else {
+        this._hasPlaybackProgress = true;
         this._stallTicks = 0;
       }
       this._lastTime = t;
