@@ -198,7 +198,7 @@ export default class VoiceApi {
   configureCobaltAOWSEndPoint() {
     return new Promise((resolve) => {
       this.INFO("VoiceApi: configureCobaltAOWSEndPoint");
-      const params = { urlAll: "aows://localhost:9880/mic", mic: { enable: true }};
+      const params = { urlAll: "aowss://127.0.0.1:9880/mic", mic: { enable: true }};
       this.thunder.call('org.rdk.VoiceControl', 'configureVoice', params).then(result => {
         this.INFO("VoiceApi: configureCobaltAOWSEndPoint result: ", JSON.stringify(result))
         resolve(result);
