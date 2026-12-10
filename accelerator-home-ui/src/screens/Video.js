@@ -131,6 +131,4 @@ export default class Splash extends Lightning.Component {
     if (event === 'TimeUpdate' || event === 'Progress') return; // too noisy
     this.LOG("Screensaver videoPlayer event: " + event);
   }
-
-  _init() { }
 }
