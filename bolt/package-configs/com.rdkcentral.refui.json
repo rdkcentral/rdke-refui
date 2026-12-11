@@ -1,7 +1,7 @@
 {
   "id": "com.rdkcentral.refui",
-  "version": "6.0.53",
-  "versionName": "6.0.53",
+  "version": "6.0.58",
+  "versionName": "6.0.58",
   "name": "RDK Ref UI Home Screen",
   "packageType": "application",
   "entryPoint": "--lightning file:///usr/share/refui/index.html",
