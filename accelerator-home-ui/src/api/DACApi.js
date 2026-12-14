@@ -68,6 +68,21 @@ class OperationLock {
 
 let packageLock = new OperationLock();
 
+// App IDs with an install queued or running; shared across all tiles.
+const reservedInstalls = new Set();
+
+export function reserveDACInstall(id) {
+  if (reservedInstalls.has(id)) {
+    return false;
+  }
+  reservedInstalls.add(id);
+  return true;
+}
+
+export function releaseDACInstall(id) {
+  reservedInstalls.delete(id);
+}
+
 export async function getAppCatalogInfo() {
   let result = [];
   let offset = 0;

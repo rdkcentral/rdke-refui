@@ -20,7 +20,7 @@
 import { Lightning, Utils, Language, Storage } from "@lightningjs/sdk";
 import { CONFIG } from "../Config/Config";
 import StatusProgress from '../overlays/StatusProgress'
-import { installDACApp, isDACAppInstalled, startDACApp } from '../api/DACApi'
+import { installDACApp, isDACAppInstalled, startDACApp, reserveDACInstall, releaseDACInstall } from '../api/DACApi'
 
 /**
  * Mixin providing common DAC app functionality (install, status updates, etc.)
@@ -156,34 +156,53 @@ export const DACAppMixin = (Base) => class extends Base {
         this.tag(overlayTag + '.OverlayText').alpha = 1;
         this.tag(overlayTag).setSmooth('alpha', 0, { duration: 5 });
 
+        // isInstalling is tile-local; the reservation blocks the same app from
+        // being queued again via another tile or after paging away and back.
+        const appId = this._app.id
+        if (!reserveDACInstall(appId)) {
+            this.LOG("Install already queued or running for: " + appId)
+            return false;
+        }
+
+        // Capture this request's app and generation; a pooled tile can be reused
+        // for another app while this install is still in flight.
+        const app = this._app
+        const generation = this._installGeneration
+        const isStale = () => !this._itemActive || this._installGeneration !== generation || this._app !== app
+
         // Reset progress bar to clear any stale state from a previous install cycle
-        this.tag(statusProgressTag).reset();
+        const progressTag = this.tag(statusProgressTag)
+        progressTag.reset();
 
-        // Record which install "session" this callback set belongs to. On
-        // _detach() we bump _installGeneration, and $fireDACOperationFinished
-        // discards any callback whose recorded session != current generation.
-        this._installSession = (this._installGeneration || 0)
+        this._installSession = generation
 
-        this._app.isInstalling = true;
-        const installOk = await installDACApp(this._app, this.tag(statusProgressTag))
-        // Discard the result if the item was detached or reused from the pool
-        // for a different app while the install call was in flight. Without
-        // this, the failure branch patches Overlay/OverlayText and bubbles
-        // $showInstallError on the detached/wrong route. installDACApp returns
-        // false on failure without invoking $fireDACOperationFinished, so the
-        // session/generation check must run here too.
-        if (!this._itemActive || this._installSession !== this._installGeneration) {
-            this._app.isInstalling = false;
+        // Wrap the tile so progress/completion from a stale request is dropped.
+        const guardedProgress = {
+            setProgress: (...args) => { if (!isStale()) progressTag.setProgress(...args) },
+            fireAncestors: (...args) => { if (!isStale()) progressTag.fireAncestors(...args) },
+        }
+
+        app.isInstalling = true;
+        let installOk = false
+        try {
+            installOk = await installDACApp(app, guardedProgress)
+        } finally {
+            releaseDACInstall(appId)
+        }
+        // installDACApp returns false on failure without invoking
+        // $fireDACOperationFinished, so staleness must be checked here too.
+        if (isStale()) {
+            app.isInstalling = false;
             return false;
         }
         if (!installOk) {
-            this._app.isInstalling = false;
-            const errorCode = this._app.errorCode ?? -1;
+            app.isInstalling = false;
+            const errorCode = app.errorCode ?? -1;
             this.tag(overlayTag + '.OverlayText').text.text = Language.translate("Status") + ':' + errorCode;
             this.tag(overlayTag).alpha = 0.7
             this.tag(overlayTag + '.OverlayText').alpha = 1
             this.tag(overlayTag).setSmooth('alpha', 0, { duration: 5 })
-            this.fireAncestors('$showInstallError', { name: this._app.name, errorCode: errorCode });
+            this.fireAncestors('$showInstallError', { name: app.name, errorCode: errorCode });
             return false;
         }
         return true;
