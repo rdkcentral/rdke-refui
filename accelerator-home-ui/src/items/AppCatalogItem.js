@@ -20,7 +20,7 @@
 import { Lightning, Utils, Language, Storage } from "@lightningjs/sdk";
 import { CONFIG } from "../Config/Config";
 import StatusProgress from '../overlays/StatusProgress'
-import { installDACApp, isDACAppInstalled, isDACOperationInProgress, startDACApp } from '../api/DACApi'
+import { installDACApp, isDACAppInstalled, startDACApp } from '../api/DACApi'
 
 /**
  * Mixin providing common DAC app functionality (install, status updates, etc.)
@@ -149,14 +149,6 @@ export const DACAppMixin = (Base) => class extends Base {
         } else if (this._app.isInstalling) {
             this.LOG(`App installation is in progress`);
             return false; // In progress
-        }
-
-        if (isDACOperationInProgress()) {
-            this.tag(overlayTag + '.OverlayText').text.text = Language.translate('Another install is in progress');
-            this.tag(overlayTag).alpha = 0.7;
-            this.tag(overlayTag + '.OverlayText').alpha = 1;
-            this.tag(overlayTag).setSmooth('alpha', 0, { duration: 3 });
-            return false;
         }
 
         this.tag(overlayTag + '.OverlayText').text.text = Language.translate("Please wait");
