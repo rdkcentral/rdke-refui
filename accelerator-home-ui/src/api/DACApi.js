@@ -67,10 +67,20 @@ class OperationLock {
 };
 
 let packageLock = new OperationLock();
-let activeInstallAppId = null;
 
-export function isDACOperationInProgress() {
-  return activeInstallAppId !== null;
+// App IDs with an install queued or running; shared across all tiles.
+const reservedInstalls = new Set();
+
+export function reserveDACInstall(id) {
+  if (reservedInstalls.has(id)) {
+    return false;
+  }
+  reservedInstalls.add(id);
+  return true;
+}
+
+export function releaseDACInstall(id) {
+  reservedInstalls.delete(id);
 }
 
 export async function getAppCatalogInfo() {
@@ -190,20 +200,6 @@ export async function installDACApp(app, progressElement) {
 
   console.log(`installDACApp ${JSON.stringify(app)}`);
 
-  if (activeInstallAppId && activeInstallAppId !== app.id) {
-    app.errorCode = -100;
-    logWarning(`installDACApp(${app.id})`, new Error(`Another install is already in progress for ${activeInstallAppId}`));
-    return false;
-  }
-
-  if (activeInstallAppId === app.id) {
-    app.errorCode = -101;
-    logWarning(`installDACApp(${app.id})`, new Error(`Install already in progress for ${app.id}`));
-    return false;
-  }
-
-  activeInstallAppId = app.id;
-
   const unlock = await packageLock.lock();
 
   function progress(percent, state) {
@@ -254,7 +250,6 @@ export async function installDACApp(app, progressElement) {
     app.errorCode = err?.cause?.code ?? -2;
     logError(`installDACApp(${app.id})`, err);
   } finally {
-    activeInstallAppId = null;
     unlock();
   }
 
