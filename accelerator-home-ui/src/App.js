@@ -667,6 +667,7 @@ export default class App extends Router.App {
 		this._SubscribeToAppManagerNotifications();
 		this._SubscribeToRDKWindowManagerNotifications();
 		this._SubscribeToRuntimeManagerNotifications();
+		this.startMaintenanceHandling();
 		DIALManager.get().start().catch(err => {
 			console.error(`DIALManager.start() failed: ${err}`);
 		});
