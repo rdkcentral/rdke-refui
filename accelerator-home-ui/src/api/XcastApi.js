@@ -33,12 +33,14 @@ export default class XcastApi {
     this.callsign = "org.rdk.Xcast";
     this.LOG("Xcast constructor");
     this._events = new Map();
+    this._registeredApps = [];
+
   }
 
   /**
    * Function to activate the Xcast plugin
    */
-  activate() {
+  activate(legacyMode) {
     return new Promise((resolve, reject) => {
       this._thunder
         .call('Controller', 'activate', { callsign: this.callsign })

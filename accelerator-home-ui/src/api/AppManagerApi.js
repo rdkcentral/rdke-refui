@@ -66,7 +66,7 @@ export default class AppManager {
     });
   }
 
-  launchApp(appId,intent) {      
+  launchApp(appId,intent) {
     const thunderCall = "launchApp";
     const params = { appId };
     if (typeof intent === "string") {
@@ -82,7 +82,7 @@ export default class AppManager {
     });
   }
 
-  
+
     getLoadedApps() {
         return new Promise((resolve, reject) => {
         this.thunder.call(this.callsign, 'getLoadedApps', {}).then(response => {

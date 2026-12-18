@@ -115,7 +115,7 @@ export default class DIALManager {
         this.ERR(`Received invalid state: ${appControllerState} for ${applicationName}`);
         break;
     }
-    
+
     // it contains current state of the app along with app name
     const appState = {
       applicationName,
@@ -141,17 +141,20 @@ export default class DIALManager {
    */
   // main intialisation of DIAL support,it is called from app.js file
   // it is called in init state,it triggers whenever the app is started.
-  async start() {
-    
+  // @param {boolean} legacyMode - Indicates whether to use legacy mode for DIAL initialization using xcast APIs alone.
+  async start(legacyMode = false) {
+    // if legacyMode = false means it uses appaction and intent-based DIAL initialization.
+    this.LOG(`Starting DIALManager with legacyMode = ${legacyMode}`);
     if (this.started) {
       throw new Error("DIALManager already started!");
     }
 
     this.started = true;
 
-    await this.activateXcast();
-
-    this.registerXcastListeners();
+    if (legacyMode) {
+      await this.activateXcast(legacyMode);
+      this.registerXcastListeners();
+    }
 
     await this.configureFriendlyName();
 
@@ -166,7 +169,9 @@ export default class DIALManager {
     this.INFO("DIALManager.start() completed");
   }
 
-  async activateXcast() {
+  async activateXcast(legacyMode) {
+    if (!legacyMode) {
+    }
     if (!await this.xcastApi.activate()) {
         throw new Error("XcastApi activation failed");
     }
@@ -187,7 +192,7 @@ export default class DIALManager {
   }
 
   async enableDiscovery() {
-    await this.xcastApi.setEnabled(true).then(() => 
+    await this.xcastApi.setEnabled(true).then(() =>
             {
               GLOBALS.LocalDeviceDiscoveryStatus = true;
             }

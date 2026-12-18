@@ -63,6 +63,7 @@ import RuntimeManager from './api/RuntimeManagerApi.js';
 import AppController from './AppController.js';
 import userSettingsApi from './api/UserSettingsApi.js';
 import DIALManager from './DIALManager.js';
+import AppActionManager from './AppActionManager.js';
 var packageManager = new PackageManager();
 import SysSrvApi, { FWUpdateState, FWUpdateAvailableEnum } from './api/SystemServicesApi';
 import MaintMgrApi, { isMaintenanceActive } from './api/MaintenanceMgrApi';
@@ -671,6 +672,7 @@ export default class App extends Router.App {
 		DIALManager.get().start().catch(err => {
 			console.error(`DIALManager.start() failed: ${err}`);
 		});
+		AppActionManager.start();
 	}
 
 	async _setupHdmiCecSource() {
