@@ -62,8 +62,9 @@ import RDKWindowManager from './api/RDKWindowManagerApi.js';
 import RuntimeManager from './api/RuntimeManagerApi.js';
 import AppController from './AppController.js';
 import userSettingsApi from './api/UserSettingsApi.js';
+import DIALManager from './DIALManager.js';
+var packageManager = new PackageManager();
 import SysSrvApi, { FWUpdateState, FWUpdateAvailableEnum } from './api/SystemServicesApi';
-import XcastApi from '../src/api/XcastApi.js';
 import MaintMgrApi, { isMaintenanceActive } from './api/MaintenanceMgrApi';
 
 var thunder = ThunderJS(CONFIG.thunderConfig);
@@ -83,7 +84,6 @@ export default class App extends Router.App {
 		this.LOG = console.log;
 		this.ERR = console.error;
 		this.WARN = console.warn;
-		this.xcastAppIdMap = new Map();
 	}
 
 	_handleAppClose() {
@@ -249,6 +249,49 @@ export default class App extends Router.App {
 		return this._performKeyPressOPerations(key)
 	}
 
+	_normalizeCecKeyCode(keyCode) {
+		const value = Number(keyCode);
+		if (Number.isNaN(value)) return null;
+
+		switch (value) {
+			case 0x41: return Keymap.AudioVolumeUp;
+			case 0x42: return Keymap.AudioVolumeDown;
+			case 0x43: return Keymap.AudioVolumeMute;
+			case 0x01: return Keymap.ArrowUp;
+			case 0x02: return Keymap.ArrowDown;
+			case 0x03: return Keymap.ArrowLeft;
+			case 0x04: return Keymap.ArrowRight;
+			case 0x00: return Keymap.Enter;
+			case 0x09: return Keymap.Home;
+			case 0x0D: return Keymap.Escape;
+			case 0x20: return 48; // 0
+			case 0x21: return 49; // 1
+			case 0x22: return 50; // 2
+			case 0x23: return 51; // 3
+			case 0x24: return 52; // 4
+			case 0x25: return 53; // 5
+			case 0x26: return 54; // 6
+			case 0x27: return 55; // 7
+			case 0x28: return 56; // 8
+			case 0x29: return 57; // 9
+			default: return null;
+		}
+	}
+
+	_handleHdmiCecKeyPress(notification) {
+		const rawKeyCode = notification &&
+			(notification.keyCode ?? notification.keycode ??
+			 notification.keycodeValue ?? notification.code);
+		const mappedKeyCode = this._normalizeCecKeyCode(rawKeyCode);
+
+		if (mappedKeyCode == null) {
+			this.WARN("Ignoring unsupported HdmiCecSource keyCode");
+			return;
+		}
+
+		RDKWindowManager.get().generateKey(mappedKeyCode);
+	}
+
 	_performKeyPressOPerations(key) {
 		const activePage = Router.activePage && Router.activePage();
 		if (activePage && activePage.updateInProgress && key.keyCode !== Keymap.Power) {
@@ -275,7 +318,7 @@ export default class App extends Router.App {
 				miracast.acceptClientConnection("Reject").then(res=>{
 					if(res.success){Router.focusPage()}
 				})
-			} else {
+		    } else {
 				this.jumpToRoute("menu"); //method to exit the current app(if any) and route to home screen
 			}
 			return true
@@ -447,21 +490,12 @@ export default class App extends Router.App {
 		this.tag("VideoScreen").alpha = alpha;
 		// this.tag("ScreenSaver").alpha = alpha;
 	}
-	async _init() {
+	_init() {
 		let self = this;
 		this.inactivityEngineInitialized = false;
 		this.thunderListenerRegistered = false;
 		this.currentStage = null;
 		this.currentInterval = null;
-		this._xcastPackageChangeListener = (action, data) => {
-			if (action === 'installed' || action === 'uninstalled') {
-				this.LOG(`Xcast: package changed (${action}), refreshing app registrations: ` + JSON.stringify(data));
-				this._registerXcastApplications(action, data?.appId).catch(err => {
-					this.ERR("Error refreshing Xcast app registrations: " + JSON.stringify(err));
-				});
-			}
-		};
-		AppController.get().addPackageChangedListener(this._xcastPackageChangeListener);
 		self.appIdentifiers = {
 			"YouTubeTV": "n:4",
 			"YouTube": "n:3",
@@ -495,10 +529,10 @@ export default class App extends Router.App {
 		Storage.set("lastVisitedRoute", "menu"); //setting to menu so that it will be always defaulted to #menu
 		GLOBALS.LastvisitedRoute = "menu";
 		NetworkManager.IsConnectedToInternet().then(result => {
-			if (result.connected)
-				GLOBALS.IsConnectedToInternet = true;
-			else
-				GLOBALS.IsConnectedToInternet = false;
+		if (result.connected)
+			GLOBALS.IsConnectedToInternet = true;
+		else
+			GLOBALS.IsConnectedToInternet = false;
 		});
 		appApi.enableDisplaySettings().then(res => {
 			this.LOG("results : " + JSON.stringify(res))
@@ -533,8 +567,8 @@ export default class App extends Router.App {
 					this.subscribeToPowerChangeNotifications()
 				}
 			}
-			if (noti.callsign === "org.rdk.AppManager") {
-				if (noti.data.state === "activated") {
+			if( noti.callsign === "org.rdk.AppManager")	{
+				if(noti.data.state === "activated")	{
 					this._SubscribeToAppManagerNotifications();
 				}
 			}
@@ -601,221 +635,77 @@ export default class App extends Router.App {
 		})
 		/********************   RDKUI-303 - PAGE VISIBILITY API **************************/
 
-		//ACTIVATING HDMI CEC PLUGIN
-		appApi.getPluginStatus('org.rdk.HdmiCecSource').then(result => {
-			if (result[0].state === "activated") {
-				this.SubscribeToHdmiCecSourcevent(result[0].state, self.appIdentifiers)
-				let getfriendlyname, getosdname;
-				setTimeout(() => {
-					appApi.getFriendlyName().then(res => {
-						getfriendlyname = res.friendlyName;
-						this.LOG("AppApi getFriendlyName :" + JSON.stringify(getfriendlyname));
-					}).catch(err => {
-						this.ERR("AppApi getFriendlyName Error: " + JSON.stringify(err));
-					})
-					cecApi.getOSDName().then(result => {
-						getosdname = result.name;
-						this.LOG("CECApi getOSDName :" + JSON.stringify(getosdname));
-						if (getfriendlyname !== getosdname) {
-							cecApi.setOSDName(getfriendlyname);
-						}
-					}).catch(err => {
-						this.ERR("CECApi getOSDName Error :" + JSON.stringify(err));
-					})
-				}, 5000);
-				cecApi.getActiveSourceStatus().then((res) => {
-					Storage.set("UICacheCECActiveSourceStatus", res);
-					this.LOG("App getActiveSourceStatus: " + JSON.stringify(res) + " UICacheCECActiveSourceStatus:" + JSON.stringify(Storage.get("UICacheCECActiveSourceStatus")));
-				});
-			} else {
-				cecApi.activate().then(() => {
-					let getfriendlyname, getosdname;
-					setTimeout(() => {
-						appApi.getFriendlyName().then(res => {
-							getfriendlyname = res.friendlyName;
-							this.LOG("AppApi getFriendlyName :" + JSON.stringify(getfriendlyname));
-						}).catch(err => {
-							this.ERR("AppApi getFriendlyName Error: " + JSON.stringify(err));
-						})
-						cecApi.getOSDName().then(result => {
-							getosdname = result.name;
-							this.LOG("CECApi getOSDName :" + JSON.stringify(getosdname));
-							if (getfriendlyname !== getosdname) {
-								cecApi.setOSDName(getfriendlyname);
-							}
-						}).catch(err => {
-							this.ERR("CECApi getOSDName Error :" + JSON.stringify(err));
-						})
-					}, 5000);
-					cecApi.getActiveSourceStatus().then((res) => {
-						Storage.set("UICacheCECActiveSourceStatus", res);
-						this.LOG("App getActiveSourceStatus: " + JSON.stringify(res) + " UICacheCECActiveSourceStatus:" + JSON.stringify(Storage.get("UICacheCECActiveSourceStatus")));
-					});
-				}).catch((err) => this.ERR(JSON.stringify(err)))
-			}
-		})
+		// Setup asynchronously so initialization is not blocked
+		this._setupHdmiCecSource();
+
 		this._subscribeToIOPortNotifications();
 		this._updateLanguageToDefault();
+		this._activatePlugin(
+			"org.rdk.AppPackageManager",
+			"AppPackageManager",
+			() => packageManager.activate()
+		);
+		this._activatePlugin(
+			"org.rdk.AppManager",
+			"AppManager",
+			() => AppManager.get().activate()
+		);
+
+		this._activatePlugin(
+			"org.rdk.RDKWindowManager",
+			"RDKWindowManager",
+			() => RDKWindowManager.get().activate(),
+			() => this._SubscribeToRDKWindowManagerNotifications()
+		);
+
+		this._activatePlugin(
+			"org.rdk.RuntimeManager",
+			"RuntimeManager",
+			() => RuntimeManager.get().activate(),
+			() => this._SubscribeToRuntimeManagerNotifications()
+		);
 		this._SubscribeToAppManagerNotifications();
 		this._SubscribeToRDKWindowManagerNotifications();
 		this._SubscribeToRuntimeManagerNotifications();
-		this.registerAppActionEvent();
-		await this.setupDial();
 		this.startMaintenanceHandling();
-	}
-
-	async setupDial() {
-		let serialnumber = "DefaultSLNO";
-		let modelName = "RDK" + GLOBALS.deviceType;
-
-		try {
-			const serialRes = await appApi.getSerialNumber();
-			serialnumber = (serialRes && serialRes.length >= 6) ? serialRes.slice(-6) : (serialRes || serialnumber);
-		} catch (err) {
-			this.ERR("Failed to fetch serial number: " + JSON.stringify(err));
-		}
-
-		const model = await XcastApi.getModelName();
-		modelName = (model || modelName) + serialnumber;
-		const friendlyName = appApi.getUserFriendlyName() || modelName;
-		this.LOG("Xcast friendly name to be set: " + JSON.stringify(friendlyName));
-
-		try {
-			await appApi.setFriendlyName(friendlyName);
-
-			const standbyRes = await XcastApi.setStandbyBehavior("active");
-			this.LOG("Xcast setStandbyBehavior result: " + JSON.stringify(standbyRes));
-
-			await this._registerXcastApplications();
-
-			const enabledRes = await XcastApi.setEnabled(true);
-			GLOBALS.LocalDeviceDiscoveryStatus = true;
-			this.WARN("Xcast setEnabled success: " + JSON.stringify(enabledRes));
-
-		} catch (pipelineError) {
-			GLOBALS.LocalDeviceDiscoveryStatus = false;
-			this.ERR("Critical exception during sequential Xcast activation pipeline: " + JSON.stringify(pipelineError));
-		}
-	}
-
-	_getXcastAppId(applicationName) {
-		this.LOG("Xcast: _getXcastAppId " + JSON.stringify(applicationName));
-		if (this.xcastAppIdMap.has(applicationName)) {
-			const appId = this.xcastAppIdMap.get(applicationName);
-			this.LOG("Xcast: _getXcastAppId found appId " + JSON.stringify(appId));
-			return appId;
-		}
-		return null;
-	}
-
-	_updateDialAppList(params, name, prefix, cors, appId, query = 'source_type=12', allowStop = 1, _payload = null) {
-		params.applications.push({
-			name : name,
-			appid: appId,
-			prefix: prefix,
-			cors: cors,
-			query: query,
-			allowStop: allowStop,
-			payload: _payload
+		DIALManager.get().start().catch(err => {
+			console.error(`DIALManager.start() failed: ${err}`);
 		});
-		this.xcastAppIdMap.set(name, appId);
-		this.LOG("Xcast: _updateDialAppList params: " + JSON.stringify(params));
-		this.LOG("Xcast: _updateDialAppList xcastAppIdMap: " + JSON.stringify(Array.from(this.xcastAppIdMap.entries())));
 	}
 
-	async _registerXcastApplications(action = null, dataAppId = null) {
+	async _setupHdmiCecSource() {
 		try {
-			// Package manager related trigger.
-			if (action && dataAppId) {
-				const registered = await XcastApi.getRegisteredApps();
-				this.LOG("Xcast: Currently registered applications: " + JSON.stringify(registered));
-				if (Array.isArray(registered) && dataAppId) {
-					const appNameToUnregister = registered.find(app => app?.appId === dataAppId || app?.appid === dataAppId);
-					if (appNameToUnregister && "uninstalled" === action) {
-						this.LOG("Xcast: Unregistering application with appId: " + dataAppId + " and name: " + appNameToUnregister.name);
-						return XcastApi.unregisterApplications([appNameToUnregister.name]);
-					} else if (!appNameToUnregister && "installed" === action) {
-						this.LOG("Xcast: Application: " + dataAppId + " installed, register now");
-						const config = await packageManager.getConfigForInstalledPackage(dataAppId);
-						const appName = config?.name || config?.applicationName;
-						if (!appName) {
-							this.WARN("Xcast: Missing app name for package registration: " + JSON.stringify(config));
-							return;
-						}
-						const params = { applications: [] };
-						const rdkDialCfg = config?.configuration?.["urn:rdk:config:dial"];
-						const corsDomains = Array.isArray(rdkDialCfg?.corsDomains) ? [...rdkDialCfg.corsDomains] : [];
-						const query = "source_type=12";
-						const allowStop = 1;
-						this._updateDialAppList(params, appName, "my" + appName, corsDomains.join(" "), dataAppId, query, allowStop);
-						if (params.applications.length > 0) {
-							const success = await XcastApi.registerApplications(params);
-							if (true !== success?.success) {
-								throw new Error("Platform plugin interface rejected the application registration parameters payload");
-							} else {
-								this.LOG("Xcast: Application registered successfully");
-							}
-							return;
-						}
-					} else {
-						this.LOG("Xcast: No action required for application with appId: " + dataAppId + " and name: " + (appNameToUnregister?.name || "unknown"));
-					}
-				}
-			} else {
-				// Initial startup.
-				const res = await packageManager.getConfigListForInstalledPackages("dial");
-				const configs = Array.isArray(res) ? res : [];
-				const nextAppIdMap = new Map();
-				const params = { applications: [] };
+			const result = await appApi.getPluginStatus(
+				'org.rdk.HdmiCecSource'
+			);
 
-				for (const config of configs) {
-					const appId = config?.id || config?.appId;
-					const appName = config?.name;
-
-					if (!appId || !appName) {
-						this.WARN("Xcast: Skipping config with missing appId or name: " + JSON.stringify(config));
-						continue;
-					}
-
-					const rdkDialCfg = config?.configuration?.["urn:rdk:config:dial"];
-					if (!rdkDialCfg) continue;
-					const corsDomains = Array.isArray(rdkDialCfg?.corsDomains) ? [...rdkDialCfg.corsDomains] : [];
-
-					const query = "source_type=12";
-					const allowStop = 1;
-					this._updateDialAppList(params, appName, "my" + appName, corsDomains.join(" "), appId, query, allowStop);
-					nextAppIdMap.set(appName, appId);
-				}
-
-				if (params.applications.length === 0) {
-					this.WARN("Xcast: No supported applications isolated for registration pipeline");
-					return;
-				}
-
-				this.xcastAppIdMap = nextAppIdMap;
-
-				const success = await XcastApi.registerApplications(params);
-				if (!success) {
-					throw new Error("Platform plugin interface rejected the application registration parameters payload");
-				} else {
-					this.LOG("Xcast: Application registration pipeline completed successfully");
-				}
-				this.LOG("Xcast: Applications registered successfully");
+			if (result[0].state !== "activated") {
+				await cecApi.activate();
 			}
-		} catch (err) {
-			this.ERR("Xcast: Core registration lifecycle pipeline failed: " + (err?.message || JSON.stringify(err)));
-			throw err;
-		}
-	}
 
-	async _handleXcastAppLifecycle(dialAppId, intent, action = undefined) {
-		const targetApp = this._getXcastAppId(dialAppId) || dialAppId;
-		if (!targetApp || action === undefined) return false;
-		this.LOG(`Xcast: Performing '${action}' on Xcast app: ${targetApp}`);
-		try {
-			if (action === "org.rdk.app.launch") await AppManager.get().launchApp(targetApp, intent);
+			// Subscribe after activation to avoid losing listeners
+			this.SubscribeToHdmiCecSourcevent(
+				"activated",
+				this.appIdentifiers
+			);
+
+			setTimeout(async () => {
+				try {
+					const friendlyName = (await appApi.getFriendlyName()).friendlyName;
+					const osdName = (await cecApi.getOSDName()).name;
+
+					if (friendlyName !== osdName) {
+						await cecApi.setOSDName(friendlyName);
+					}
+				} catch (err) {
+					this.ERR("HdmiCecSource OSD name sync Error: " + JSON.stringify(err));
+				}
+			}, 5000);
+
+			const status = await cecApi.getActiveSourceStatus();
+			Storage.set("UICacheCECActiveSourceStatus", status);
 		} catch (err) {
-			this.ERR(`Xcast: Error performing '${action}' on Xcast app: ${JSON.stringify(err)}`);
+			this.ERR("HdmiCecSource setup Error: " + JSON.stringify(err));
 		}
 	}
 
@@ -1167,6 +1057,14 @@ export default class App extends Router.App {
 	SubscribeToHdmiCecSourcevent(state, appIdentifiers) {
 		switch (state) {
 			case "activated":
+				this.LOG("Subscribing HdmiCecSource events");
+
+				if (this.hdmiCecListenersAdded) {
+					this._registerHdmiCecEvents();
+					break;
+				}
+				this.hdmiCecListenersAdded = true;
+
 				this.onApplicationStateChanged = thunder.on("org.rdk.HdmiCecSource", "onActiveSourceStatusUpdated", notification => {
 					this.LOG(new Date().toISOString() + " onActiveSourceStatusUpdated " + JSON.stringify(notification))
 					if (notification.status != Storage.get("UICacheCECActiveSourceStatus")) {
@@ -1188,12 +1086,51 @@ export default class App extends Router.App {
 					} else {
 						this.WARN("App HdmiCecSource onActiveSourceStatusUpdated discarding.");
 					}
-				})
+				}, err => this.ERR(JSON.stringify(err)))
+
+				this.hdmiCecSourceKeyPressListener = thunder.on(
+					"org.rdk.HdmiCecSource",
+					"onKeyPressEvent",
+					notification => this._handleHdmiCecKeyPress(notification),
+					err => this.ERR(JSON.stringify(err))
+				);
+
+				this.hdmiCecSourceKeyReleaseListener = thunder.on(
+					"org.rdk.HdmiCecSource",
+					"onKeyReleaseEvent",
+					notification => {
+						this.LOG("HdmiCecSource onKeyReleaseEvent");
+					},
+					err => this.ERR(JSON.stringify(err))
+				);
+
+				this._registerHdmiCecEvents();
 				break;
+
 			case "deactivated":
-				this.onApplicationStateChanged.dispose()
+				this.hdmiCecListenersAdded = false;
+				this.onApplicationStateChanged?.dispose();
+				this.hdmiCecSourceKeyPressListener?.dispose();
+				this.hdmiCecSourceKeyReleaseListener?.dispose();
 				break;
 		}
+	}
+
+	_registerHdmiCecEvents() {
+		[
+			"onActiveSourceStatusUpdated",
+			"onKeyPressEvent",
+			"onKeyReleaseEvent"
+		].forEach(event => {
+			thunder.call(
+				"org.rdk.HdmiCecSource",
+				"register",
+				{
+					event,
+					id: "client.org.rdk.HdmiCecSource.events"
+				}
+			);
+		});
 	}
 
 	_getPowerStateWhileReboot() {
@@ -1571,71 +1508,6 @@ export default class App extends Router.App {
 		}
 	}
 
-	/**
-	 * Function to register event listeners for Xcast plugin.
-	 */
-	registerAppActionEvent() {
-		this.LOG("Registering onActionStartRequest event listener for org.rdk.AppActions");
-		this.onActionStartRequest = thunder.on("org.rdk.AppActions", "onActionStartRequest", async notification => {
-			this.LOG("onActionStartRequest: " + JSON.stringify(notification));
-			// onActionStartRequest: {"initiator":"DIAL","intent":"{\"actionType\":\"org.rdk.app.launch\",\"actionData\":{\"appId\":\"YouTube\",\"intent\":{\"action\":\"launch\",\"data\":{\"appContentData\":\"pairingCode=d27787a3-905f-40d4-a786-e8de0edc7071&theme=cl&dialLaunch=watch\"}}}}","handlerAppId":"YouTube"}
-			if (notification && ("DIAL" === notification.initiator) && notification.intent && notification.handlerAppId) {
-				let parsedIntent = {};
-				try {
-					parsedIntent = JSON.parse(notification.intent);
-					this.LOG("onActionStartRequest: Successfully parsed nested intent string: " + JSON.stringify(parsedIntent));
-				} catch (err) {
-					this.ERR("onActionStartRequest: Failed to parse nested intent string: " + err);
-					return false;
-				}
-				const actionType = parsedIntent?.actionType;
-				const dialAppId = parsedIntent?.actionData?.appId;
-				let intent = parsedIntent?.actionData?.intent;
-				if ("org.rdk.app.launch" === actionType) {
-					try {
-						const powerState = await PowerManagerApi.get().getPowerState();
-						if (powerState?.currentState !== PowerState.POWER_STATE_ON) {
-							await PowerManagerApi.get().setPowerState(PowerState.POWER_STATE_ON);
-						}
-					} catch (err) {
-						this.ERR("onActionStartRequest: Error getting/setting power state: " + JSON.stringify(err));
-					}
-					const additionalDataUrl = await XcastApi.getAdditionalDataUrl(dialAppId);
-					if (additionalDataUrl != null) {
-						try {
-							const intentObj = typeof intent === "string" ? JSON.parse(intent) : (intent || {});
-							// Note: Verify whether your target expects additionalDataUrl at root or inside intentObj.data
-							intentObj.data = { ...intentObj.data, additionalDataUrl };
-							intent = JSON.stringify(intentObj);
-						} catch (err) {
-							this.ERR("onActionStartRequest: Failed to parse/append additionalDataUrl to intent: " + JSON.stringify(err));
-						}
-					}
-					// append additionalDataUrl to intent
-					if (additionalDataUrl) {
-						intent = { ...intent, additionalDataUrl };
-					}
-					// LaunchApp argument - intent is of string type, pass it as received.
-					await this._handleXcastAppLifecycle(dialAppId, intent, actionType);
-				} else {
-					this.LOG("onActionStartRequest: intent " + (actionType || "undefined") + " is not supported.");
-				}
-			} else {
-				this.LOG("onActionStartRequest: notification is not from DIAL or missing required fields.");
-			}
-		});
-	}
-
-	/**
-	 * Function to get the plugin name for the application name.
-	 * @param {string} app App instance.
-	 */
-	xcastApps(app) {
-		if (Object.keys(XcastApi.supportedApps()).includes(app)) {
-			return XcastApi.supportedApps()[app];
-		} else return false;
-	}
-
 	$registerUsbMount() {
 		this.disposableListener = this.ListenerConstructor();
 		this.LOG("Successfully registered the usb Mount")
@@ -1799,8 +1671,7 @@ export default class App extends Router.App {
 			Router.navigate(route);
 		} else {
 			if (!Router.isNavigating()) {
-				if (Router.getActiveHash() === "dtvplayer") //exit scenario for dtv player
-				{
+				if (Router.getActiveHash() === "dtvplayer") { //exit scenario for dtv player
 					dtvApi
 						.exitChannel()
 						.then((res) => {
