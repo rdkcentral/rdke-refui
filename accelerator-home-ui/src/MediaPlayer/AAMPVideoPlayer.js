@@ -288,9 +288,7 @@ export default class AAMPVideoPlayer extends Lightning.Component {
 					throw new Error(nativePlayerServiceBolt + ' is not installed on the device')
 				}
 				await AppManager.get().setAppProperty(nativePlayerServiceBolt, 'priority', 0)
-				// Native player is a service app.
-				const launchArgs = { focus: false, visibility: false };
-				const response = await AppManager.get().launchApp(nativePlayerServiceBolt, null, JSON.stringify(launchArgs))
+				const response = await AppManager.get().launchApp(nativePlayerServiceBolt)
 				this.LOG('launchApp response: ' + JSON.stringify(response))
 				this._nativeServiceReady = true;
 			})().finally(() => {
