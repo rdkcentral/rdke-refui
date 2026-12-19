@@ -17,8 +17,8 @@
  * limitations under the License.
  **/
 
-import XcastApi from '../src/api/XcastApi';
-import AppApi from '../src/api/AppApi.js';
+import XcastApi from './api/XcastApi.js';
+import AppApi from './api/AppApi.js';
 import { GLOBALS } from './Config/Config.js';
 import AppController from './AppController.js';
 import { ThunderError } from './api/ThunderError.js';
