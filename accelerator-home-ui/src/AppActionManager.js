@@ -36,14 +36,13 @@ class AppActionManager {
         if (AppActionManager._instance) {
             return AppActionManager._instance;
         }
-        const enableDebug = true;
         const noop = () => {};
         const logger = (fn, tag) => (...args) => fn(`${tag}${args.join(' ')}`);
         this.callsign = 'org.rdk.AppActions';
         this.logtag = 'AppActionMgr: ';
         this.AppActionApi = AppActionApi.getInstance();
-        this.INFO = enableDebug ? logger(console.info, this.logtag) : noop;
-        this.LOG = enableDebug ? logger(console.log, this.logtag) : noop;
+        this.INFO = noop;
+        this.LOG = noop;
         this.ERR = logger(console.error, this.logtag);
         this.WARN = logger(console.warn, this.logtag);
         this.eventListeners = {};
@@ -153,15 +152,23 @@ class AppActionManager {
 
     _handleAppLaunch(actionData, initiator, actionContext) {
         this.LOG(`_handleAppLaunch: ` + (initiator || '') + ' ' + JSON.stringify(actionData));
+        if (!initiator || !actionData) {
+            this.ERR(`_handleAppLaunch: Missing initiator or actionData`);
+            return;
+        }
         if ("DIAL" === initiator) {
-            // CHECK: If actionData.intent.context does not exist; insert an empty object. Expected ?
+            if (!actionData.appId || !actionData.intent) {
+                this.ERR(`_handleAppLaunch: DIAL - Missing mandatory fields appId or intent`);
+                return;
+            }
             if (!actionData.intent.context) {
                 actionData.intent.context = {
                     source: initiator.toLowerCase()
                 };
                 this.LOG(`_handleAppLaunch: inserted context for intent: ` + JSON.stringify(actionData.intent));
             }
-            DIALManager.get().handleDialLaunchRequest({ id: actionData.appId, intent: actionData.intent });
+            DIALManager.get().handleDialLaunchRequest({ id: actionData.appId, intent: actionData.intent })
+                .catch(err => this.ERR(`_handleAppLaunch: DIAL launch failed: ${err}`));
         }
     }
 

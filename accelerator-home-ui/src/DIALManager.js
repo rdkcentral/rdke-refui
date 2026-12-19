@@ -326,7 +326,12 @@ export default class DIALManager {
           const appNameToUnregister = registered.find(app => app?.appId === dataAppId || app?.appid === dataAppId);
           if (appNameToUnregister && "uninstalled" === action) {
             this.LOG("Unregistering application with appId: " + dataAppId + " and name: " + appNameToUnregister.name);
-            return this.xcastApi.unregisterApplications([appNameToUnregister.name]);
+            const result = await this.xcastApi.unregisterApplications([appNameToUnregister.name]);
+            if (result?.success) {
+              this.removeRegisteredApps([appNameToUnregister.name]);
+              this.xcastAppIdMap.delete(appNameToUnregister.name);
+            }
+            return result;
           } else if (!appNameToUnregister && "installed" === action) {
             this.LOG("Application: " + dataAppId + " installed, register now");
             const config = await packageManager.get().getConfigForInstalledPackage(dataAppId);
@@ -337,6 +342,7 @@ export default class DIALManager {
             }
             const params = { applications: [] };
             const rdkDialCfg = config?.configuration?.["urn:rdk:config:dial"];
+            if (!rdkDialCfg) return;
             const corsDomains = Array.isArray(rdkDialCfg?.corsDomains) ? [...rdkDialCfg.corsDomains] : [];
             const query = "source_type=12";
             this._registerXcastApplication(params, appName, "my" + appName, corsDomains.join(" "), dataAppId, query);
@@ -346,6 +352,7 @@ export default class DIALManager {
                 throw new Error("Platform plugin interface rejected the application registration parameters payload");
               } else {
                 this.LOG("Application registered successfully");
+                this.updateRegisteredApps({ applications: params.applications });
               }
               return;
             }
@@ -392,6 +399,7 @@ export default class DIALManager {
           throw new Error("Platform plugin interface rejected the application registration parameters payload");
         } else {
           this.LOG("Application registered successfully");
+          this.updateRegisteredApps({ applications: params.applications });
         }
       }
     } catch (err) {
@@ -445,20 +453,20 @@ export default class DIALManager {
 
   registerLifecycleListener() {
     this.appController.addAppLifecycleStateListener((id, state) => {
-                for (const appName in DIAL_APPS) {
-                    const app = DIAL_APPS[appName];
-
-                  if (id === app.id) {
-                      this.setApplicationState(appName, state);
-                  }
-                }
-            });
+      for (const [appName, appId] of this.xcastAppIdMap.entries()) {
+        if (id === appId) {
+          this.setApplicationState(appName, state);
+          break;
+        }
+      }
+    });
   }
 
   /**
    * @public
-   * @param {string} event
-   * @param {any} notification
+   * @param {Object} data - Launch request data
+   * @param {string} data.id - App ID (package ID or friendly name)
+   * @param {Object} data.intent - Launch intent
    * @returns {Promise<any>}
    */
   async handleDialLaunchRequest(data) {
@@ -466,33 +474,59 @@ export default class DIALManager {
       this.ERR(`handleDialLaunchRequest() should not be used in legacy mode.`);
       return;
     }
-    const desc = DIAL_APPS[data.id];
-    if (!desc) {
-      this.ERR(`handleDialLaunchRequest(): ${data.id} is not supported.`);
+
+    let appId = null;
+
+    if (!data?.id) {
+      this.ERR(`handleDialLaunchRequest(): missing app ID`);
       return;
     }
 
-    const isActive = this.appController.getAppLifecycleState(desc.id) === 'APP_STATE_ACTIVE';
-    this.INFO(`handleDialLaunchRequest: isActive=${isActive} intent=${JSON.stringify(data.intent)}`);
-    if (isActive) {
-      await this.appController.sendIntent(desc.id, data.intent);
+    // Resolve app ID - check if it's a friendly name in xcastAppIdMap
+    if (this.xcastAppIdMap.has(data.id)) {
+      appId = this.xcastAppIdMap.get(data.id);
     } else {
-      await this.appController.launch(desc.id, data.intent);
+      // Check if it's already a package ID (search in xcastAppIdMap values)
+      for (const [name, id] of this.xcastAppIdMap.entries()) {
+        if (id === data.id) {
+          appId = id;
+          break;
+        }
+      }
+    }
+
+    if (!appId) {
+      this.ERR(`handleDialLaunchRequest(): app ${data.id} is not registered`);
+      return;
+    }
+
+    const isActive = this.appController.getAppLifecycleState(appId) === 'APP_STATE_ACTIVE';
+    this.INFO(`handleDialLaunchRequest: isActive=${isActive} appId=${appId} intent=${JSON.stringify(data.intent)}`);
+    if (isActive) {
+      await this.appController.sendIntent(appId, data.intent);
+    } else {
+      await this.appController.launch(appId, data.intent);
     }
   }
 
   /**
    * @private
-   * @param {string} event
-   * @param {any} notification
+   * Handles Xcast events by resolving app names through the registered app map
+   * @param {string} event - Event type
+   * @param {Object} notification - Xcast event notification
    * @returns {Promise<any>}
    */
   async handleXcastEvent(event, notification) {
     this.INFO(`${event}: ${JSON.stringify(notification)}`);
 
-    const desc = DIAL_APPS[notification.applicationName];
-    if (!desc) {
-      this.INFO(`${event}: ${JSON.stringify(notification.applicationName)} is not supported.`);
+    if (!notification?.applicationName) {
+      this.ERR(`${event}: missing applicationName`);
+      return;
+    }
+
+    const appId = this.xcastAppIdMap.get(notification.applicationName);
+    if (!appId) {
+      this.INFO(`${event}: ${notification.applicationName} is not registered`);
       return;
     }
 
@@ -503,27 +537,27 @@ export default class DIALManager {
             dialPayload: notification.strPayLoad,
             additionalDataUrl: notification.strAddDataUrl,
           });
-          const isActive = this.appController.getAppLifecycleState(desc.id) === 'APP_STATE_ACTIVE';
+          const isActive = this.appController.getAppLifecycleState(appId) === 'APP_STATE_ACTIVE';
           if (isActive) {
-            await this.appController.sendIntent(desc.id, intent);
+            await this.appController.sendIntent(appId, intent);
           } else {
-            await this.appController.launch(desc.id, intent);
+            await this.appController.launch(appId, intent);
           }
           break;
         }
         case 'onApplicationHideRequest':
-          await this.appController.close(desc.id);
+          await this.appController.close(appId);
           break;
         case 'onApplicationResumeRequest':
-          if (this.appController.getAppLifecycleState(desc.id) !== 'APP_STATE_ACTIVE') {
-            await this.appController.launch(desc.id);
+          if (this.appController.getAppLifecycleState(appId) !== 'APP_STATE_ACTIVE') {
+            await this.appController.launch(appId);
           }
           break;
         case 'onApplicationStopRequest':
-          await this.appController.terminate(desc.id);
+          await this.appController.terminate(appId);
           break;
         case 'onApplicationStateRequest':
-          await this.setApplicationState(notification.applicationName, this.appController.getAppLifecycleState(desc.id));
+          await this.setApplicationState(notification.applicationName, this.appController.getAppLifecycleState(appId));
           break;
       }
     } catch (err) {

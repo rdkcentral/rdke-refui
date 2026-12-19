@@ -24,12 +24,11 @@ class AppAction {
         if (AppAction._instance) {
             return AppAction._instance;
         }
-        const enableDebug = true;
         const noop = () => {};
         const logger = (fn, tag) => (...args) => fn(`${tag}${args.join(' ')}`);
         this.logtag = 'AppActionApi: ';
-        this.INFO = enableDebug ? logger(console.info, this.logtag) : noop;
-        this.LOG = enableDebug ? logger(console.log, this.logtag) : noop;
+        this.INFO = noop;
+        this.LOG = noop;
         this.ERR = logger(console.error, this.logtag);
         this.WARN = logger(console.warn, this.logtag);
 
