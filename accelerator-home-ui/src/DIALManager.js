@@ -329,7 +329,7 @@ export default class DIALManager {
             return this.xcastApi.unregisterApplications([appNameToUnregister.name]);
           } else if (!appNameToUnregister && "installed" === action) {
             this.LOG("Application: " + dataAppId + " installed, register now");
-            const config = await packageManager.getConfigForInstalledPackage(dataAppId);
+            const config = await packageManager.get().getConfigForInstalledPackage(dataAppId);
             const appName = config?.name || config?.applicationName;
             if (!appName) {
               this.WARN("Missing app name for package registration: " + JSON.stringify(config));
@@ -358,7 +358,7 @@ export default class DIALManager {
       } else {
         // Initial registration flow.
         const params = { applications: [] };
-        const res = await packageManager.getConfigListForInstalledPackages("dial");
+        const res = await packageManager.get().getConfigListForInstalledPackages("dial");
         const configs = Array.isArray(res) ? res : [];
         const nextAppIdMap = new Map();
 
@@ -424,6 +424,7 @@ export default class DIALManager {
       } catch (err) {
         this.ERR("Error fetching installed apps: " + JSON.stringify(err));
       }
+      return;
     }
 
     this.INFO(`Register DIAL apps: ${JSON.stringify(params)}`);

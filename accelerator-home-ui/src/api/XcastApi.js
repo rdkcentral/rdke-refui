@@ -246,7 +246,7 @@ export default class XcastApi {
     });
   }
   registerApplications(params){
-    this.LOG("Register Application Params" + JSON.stringify(params))
+    this.LOG("Register Application Params: " + JSON.stringify(params))
     return new Promise((resolve,reject) => {
     this._thunder.call('org.rdk.Xcast', 'registerApplications',params )
         .then(res => {
