@@ -17,9 +17,8 @@
  * limitations under the License.
  **/
 
-import { GLOBALS, CONFIG } from './Config/Config.js';
-import { ThunderError } from './api/ThunderError.js';
 import AppActionApi from './api/AppActionApis.js';
+import DIALManager from './DIALManager.js';
 
 const ActionType = {
     ACTION_APP_LAUNCH: 'org.rdk.app.launch',
@@ -31,92 +30,22 @@ const ActionType = {
     ACTION_IDENTIFIER_SET: 'org.rdk.app.identifier.set'
 };
 
-/*
-// Action Format:
-{
-actionType: "" // mandatory,
-actionData: {} // optional,
-actionContext: "" // optional
-}
-
-Action Types based formats:
-    ACTION_APP_LAUNCH: requests HomeApp to launch an app
-{
-    "actionType": "org.rdk.app.launch" // mandatory,
-    "actionData": {
-        "appId": "BBCSounds" // mandatory,
-        "intent": { // mandatory
-            "action": "entity",
-            "data": {
-                "entityId": "ABC123"
-            }
-        }
-    },
-    "actionContext": "{\"schema\":\"campaign/1.0\",\"payload\":{\"campaign_id\":\"123456\",\"placement_id\":\"12390113146247302414\",\"asset_id\":\"12049621954250482415\"}}"
-}
-
-    ACTION_METRICS_SEND: requests the Home App to send an metrics to the back office for a particular app
-{
-    "actionType": "org.rdk.app.metrics.send",
-    "actionData": {
-		"appId": "hayu" // mandatory,
-		"fireboltMethod": "Metrics.error" // mandatory,
-		"environment": "prod" // optional: prod/dev/test,
-		"timestamp": 1785308400011 // mandatory,
- 		"payload": { // mandatory
-  			"type":"media",
-  			"code":"17904",
- 			"description": "Media not found",
-  			"visible": true,
-  			"agePolicy": "app:child"
-		}
-    }
-}
-    ACTION_WATCHHISTORY_SEND: requests the Home App to send a watch history from an App to the back office
-{
-    "actionType": "org.rdk.app.watchhistory.send" // mandatory,
-    "actionData": {
-		"appId": "iPlayer" // mandatory,
-	  	"entityId": "abc1234xzy" // mandatory,
-  		"progress": 0.95,
-  		"completed": true,
-  		"watchedOn": "2026-06-23T18:25:43.511Z",
-  		"agePolicy": "app:child"
-	}
-}
-    ACTION_DAB_REQUEST: requests the Home App to process a DAB Request Operation
-{
-    "actionType": "org.rdk.dab.request" // mandatory,
-    "actionData": {
-	  	"topic": "applications/install" // mandatory,
-  		"correlationData": "abc123" // mandatory,
-  		"payload": { // mandatory
-   			"appId": "YouTube",
-   			"url": "http://192.168.2.108/app/youtube",
-   			"format": "wgt"
-		}
-    }
-}
-    ACTION_APITOKEN_SET: 'org.rdk.app.apitoken.set'
-    ACTION_SIGNEDIN_SET: 'org.rdk.app.signedin.set'
-    ACTION_IDENTIFIER_SET: 'org.rdk.app.identifier.set'
-
- */
-
 class AppActionManager {
     static _instance = null;
     constructor() {
         if (AppActionManager._instance) {
             return AppActionManager._instance;
         }
-        this.enableDebug = true;
+        const enableDebug = true;
+        const noop = () => {};
+        const logger = (fn, tag) => (...args) => fn(`${tag}${args.join(' ')}`);
         this.callsign = 'org.rdk.AppActions';
         this.logtag = 'AppActionMgr: ';
         this.AppActionApi = AppActionApi.getInstance();
-        this.INFO = (this.enableDebug ? console.info : () => {});
-        this.LOG = (this.enableDebug ? console.log : () => {});
-        this.ERR = console.error;
-        this.WARN = console.warn;
+        this.INFO = enableDebug ? logger(console.info, this.logtag) : noop;
+        this.LOG = enableDebug ? logger(console.log, this.logtag) : noop;
+        this.ERR = logger(console.error, this.logtag);
+        this.WARN = logger(console.warn, this.logtag);
         this.eventListeners = {};
         AppActionManager._instance = this;
     }
@@ -131,35 +60,73 @@ class AppActionManager {
 
     /* Public */
     start() {
-        this.LOG(this.logtag + 'starting');
+        this.LOG('starting');
 
-        this.eventListeners['onActionStartRequest'] = (action) => {
-            this.LOG(this.logtag + 'onActionStartRequest: ' + JSON.stringify(action));
-            this._processAction(action);
+        const callback = (actionEventData) => {
+            if (!this._isValidActionEvent(actionEventData)) {
+                this.ERR(`onActionStartRequest: invalid payload - ${JSON.stringify(actionEventData)}`);
+                return;
+            }
+            // intent is stringified JSON, needs to be parsed.
+            let parsedIntent = {};
+            try {
+                parsedIntent = JSON.parse(actionEventData.intent);
+                this.LOG(`onActionStartRequest: parsed intent string: ` + JSON.stringify(parsedIntent));
+            } catch (err) {
+                this.ERR(`onActionStartRequest: Failed to parse intent string: ` + err);
+                return false;
+            }
+            this._processAction(actionEventData.initiator, parsedIntent, actionEventData.handlerAppId);
         };
 
-        this.AppActionApi.register(this.eventListeners);
+        this.AppActionApi.register(callback);
     }
 
     /* Private */
-    _processAction(action) {
-        if (!action) {
-            this.ERR(this.logtag + '_processAction: action is null or undefined');
+    _isValidActionEvent(data) {
+        if (!data || typeof data !== 'object' || Array.isArray(data)) {
+            this.ERR(`_isValidActionEvent: data is not a valid object`);
+            return false;
+        }
+
+        const { initiator, intent, handlerAppId } = data;
+        const isNonEmptyString = (val) => typeof val === 'string' && val.trim().length > 0;
+
+        return (
+            isNonEmptyString(initiator) &&
+            isNonEmptyString(intent) &&
+            (handlerAppId == null || typeof handlerAppId === 'string')
+        );
+    }
+
+    _isValidIntent(intent) {
+        if (!intent || typeof intent !== 'object' || Array.isArray(intent)) {
+            this.ERR(`_isValidIntent: intent is not a valid object`);
+            return false;
+        }
+
+        const { actionType, actionData, actionContext } = intent;
+        const isNonEmptyString = (val) => typeof val === 'string' && val.trim().length > 0;
+
+        return (
+            isNonEmptyString(actionType) &&
+            (actionData == null || typeof actionData === 'object') &&
+            (actionContext == null || typeof actionContext === 'object')
+        );
+    }
+
+    _processAction(initiator, intent, handlerAppId) {
+        if (!this._isValidIntent(intent)) {
+            this.ERR(`_processAction: intent is null or undefined or invalid`);
             return;
         }
 
-        const { actionType, actionData, actionContext } = action;
-
-        if (!actionType) {
-            this.ERR(this.logtag + '_processAction: actionType is mandatory');
-            return;
-        }
-
-        this.LOG(this.logtag + '_processAction: actionType=' + actionType);
+        const { actionType, actionData, actionContext } = intent;
+        this.LOG(`_processAction: actionType=` + actionType);
 
         switch (actionType) {
             case ActionType.ACTION_APP_LAUNCH:
-                this._handleAppLaunch(actionData, actionContext);
+                this._handleAppLaunch(actionData, initiator, actionContext);
                 break;
             case ActionType.ACTION_METRICS_SEND:
                 this._handleMetricsSend(actionData, actionContext);
@@ -180,51 +147,44 @@ class AppActionManager {
                 this._handleIdentifierSet(actionData, actionContext);
                 break;
             default:
-                this.WARN(this.logtag + '_processAction: unknown actionType=' + actionType);
+                this.WARN(`_processAction: unknown actionType=` + actionType);
         }
     }
 
-    _handleAppLaunch(actionData, actionContext) {
-        this.LOG(this.logtag + '_handleAppLaunch: ' + JSON.stringify(actionData));
-        switch (actionData.appId.toLowerCase()) {
-            case 'com.rdkcentral.youtube':
-                // TODO: Handle app1 launch
-                break;
-            case 'com.rdkcentral.netflix':
-                // TODO: Handle app2 launch
-                break;
-            default:
-                this.WARN(this.logtag + '_handleAppLaunch: unknown appId=' + actionData.appId);
+    _handleAppLaunch(actionData, initiator, actionContext) {
+        this.LOG(`_handleAppLaunch: ` + (initiator || '') + ' ' + JSON.stringify(actionData));
+        if ("DIAL" === initiator) {
+            DIALManager.get().handleDialLaunchRequest({ id: actionData.appId, intent: actionData.intent });
         }
     }
 
     _handleMetricsSend(actionData, actionContext) {
-        this.LOG(this.logtag + '_handleMetricsSend: ' + JSON.stringify(actionData));
+        this.LOG(`_handleMetricsSend: ` + JSON.stringify(actionData));
         // TODO: Delegate to metrics handler
     }
 
     _handleWatchHistorySend(actionData, actionContext) {
-        this.LOG(this.logtag + '_handleWatchHistorySend: ' + JSON.stringify(actionData));
+        this.LOG(`_handleWatchHistorySend: ` + JSON.stringify(actionData));
         // TODO: Delegate to watch history handler
     }
 
     _handleDABRequest(actionData, actionContext) {
-        this.LOG(this.logtag + '_handleDABRequest: ' + JSON.stringify(actionData));
+        this.LOG(`_handleDABRequest: ` + JSON.stringify(actionData));
         // TODO: Delegate to DABManager for processing
     }
 
     _handleAPITokenSet(actionData, actionContext) {
-        this.LOG(this.logtag + '_handleAPITokenSet: ' + JSON.stringify(actionData));
+        this.LOG(`_handleAPITokenSet: ` + JSON.stringify(actionData));
         // TODO: Handle API token set action
     }
 
     _handleSignedInSet(actionData, actionContext) {
-        this.LOG(this.logtag + '_handleSignedInSet: ' + JSON.stringify(actionData));
+        this.LOG(`_handleSignedInSet: ` + JSON.stringify(actionData));
         // TODO: Handle signed in state set action
     }
 
     _handleIdentifierSet(actionData, actionContext) {
-        this.LOG(this.logtag + '_handleIdentifierSet: ' + JSON.stringify(actionData));
+        this.LOG(`_handleIdentifierSet: ` + JSON.stringify(actionData));
         // TODO: Handle identifier set action
     }
 }

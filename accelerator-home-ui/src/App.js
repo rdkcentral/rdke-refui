@@ -669,6 +669,7 @@ export default class App extends Router.App {
 		this._SubscribeToRDKWindowManagerNotifications();
 		this._SubscribeToRuntimeManagerNotifications();
 		this.startMaintenanceHandling();
+		// Use DIALManager.get().start(true) to switch to legacy mode when in need and disable AppActionManager.start();
 		DIALManager.get().start().catch(err => {
 			console.error(`DIALManager.start() failed: ${err}`);
 		});

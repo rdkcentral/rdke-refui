@@ -69,7 +69,7 @@ export default class DIALManager {
 
   /** @private */
   constructor() {
-    const DEBUG = false;
+    const DEBUG = true;
 
     const PREFIX = "DIALManager: ";
     const debug = (fnc, ...args) => {
@@ -78,6 +78,7 @@ export default class DIALManager {
 
     this.ERR = debug.bind(null, console.error);
     this.WARN = debug.bind(null, console.warn);
+    this.isLegacyMode = false;
 
     if (DEBUG) {
       this.INFO = debug.bind(null, console.info);
@@ -125,6 +126,11 @@ export default class DIALManager {
 
     this.LOG(`Set ${applicationName} state to ${state}`);
 
+    if (!this.isLegacyMode) {
+      this.LOG(`Skipping XCAST App State Reporting for ${applicationName} as legacyMode is disabled.`);
+      return;
+    }
+
     try {
       // get current status of the app state.
       const status = await this.xcastApi.setApplicationState(appState);
@@ -143,17 +149,19 @@ export default class DIALManager {
   // it is called in init state,it triggers whenever the app is started.
   // @param {boolean} legacyMode - Indicates whether to use legacy mode for DIAL initialization using xcast APIs alone.
   async start(legacyMode = false) {
-    // if legacyMode = false means it uses appaction and intent-based DIAL initialization.
-    this.LOG(`Starting DIALManager with legacyMode = ${legacyMode}`);
+    this.isLegacyMode = legacyMode;
+    this.LOG(`Starting with legacyMode = ${this.isLegacyMode}`);
     if (this.started) {
       throw new Error("DIALManager already started!");
     }
 
     this.started = true;
 
-    if (legacyMode) {
-      await this.activateXcast(legacyMode);
+    if (this.isLegacyMode) {
+      await this.activateXcast();
       this.registerXcastListeners();
+    } else {
+      this.LOG("Skipping Xcast activation and event registration as legacyMode is disabled.");
     }
 
     await this.configureFriendlyName();
@@ -169,16 +177,13 @@ export default class DIALManager {
     this.INFO("DIALManager.start() completed");
   }
 
-  async activateXcast(legacyMode) {
-    if (!legacyMode) {
-    }
+  async activateXcast() {
     if (!await this.xcastApi.activate()) {
         throw new Error("XcastApi activation failed");
     }
   }
 
   async configureFriendlyName() {
-
     const serialNumber = await appApi.getSerialNumber().catch(() => "") || "DefaultSLNO";
     const model = await this.xcastApi.getModelName().catch(() => "") || ("RDK" + GLOBALS.deviceType);
     const friendlyName = appApi.getUserFriendlyName() ||
@@ -275,6 +280,31 @@ export default class DIALManager {
   }
 
   /**
+   * @public
+   * @param {string} event
+   * @param {any} notification
+   * @returns {Promise<any>}
+   */
+  async handleDialLaunchRequest(data) {
+    if (this.isLegacyMode) {
+      this.ERR(`handleDialLaunchRequest() should not be used in legacy mode.`);
+      return;
+    }
+    const desc = DIAL_APPS[data.id];
+    if (!desc) {
+      this.ERR(`handleDialLaunchRequest(): ${data.id} is not supported.`);
+      return;
+    }
+
+    const isActive = this.appController.getAppLifecycleState(desc.id) === 'APP_STATE_ACTIVE';
+    if (isActive) {
+      await this.appController.sendIntent(desc.id, data.intent);
+    } else {
+      await this.appController.launch(desc.id, data.intent);
+    }
+  }
+
+  /**
    * @private
    * @param {string} event
    * @param {any} notification
@@ -297,11 +327,11 @@ export default class DIALManager {
             additionalDataUrl: notification.strAddDataUrl,
           });
           const isActive = this.appController.getAppLifecycleState(desc.id) === 'APP_STATE_ACTIVE';
-        if (isActive) {
-        await this.appController.sendIntent(desc.id, intent);
-        } else {
-        await this.appController.launch(desc.id, intent);
-        }
+          if (isActive) {
+            await this.appController.sendIntent(desc.id, intent);
+          } else {
+            await this.appController.launch(desc.id, intent);
+          }
           break;
         }
         case 'onApplicationHideRequest':

@@ -24,11 +24,15 @@ class AppAction {
         if (AppAction._instance) {
             return AppAction._instance;
         }
-        this.INFO = function () { }; // Disable INFO logs by default
-        this.LOG = function () { }; // Disable LOG logs by default
-        this.ERR = console.error;
-        this.WARN = console.warn;
+        const enableDebug = true;
+        const noop = () => {};
+        const logger = (fn, tag) => (...args) => fn(`${tag}${args.join(' ')}`);
         this.logtag = 'AppActionApi: ';
+        this.INFO = enableDebug ? logger(console.info, this.logtag) : noop;
+        this.LOG = enableDebug ? logger(console.log, this.logtag) : noop;
+        this.ERR = logger(console.error, this.logtag);
+        this.WARN = logger(console.warn, this.logtag);
+
         this.thunder = ThunderJS(CONFIG.thunderConfig);
         this.callsign = 'org.rdk.AppActions';
         AppAction._instance = this;
@@ -36,14 +40,14 @@ class AppAction {
         this.thunder.call('Controller', `status@${this.callsign}`).then(result => {
             if (result && result.length > 0 && result[0].state === 'activated') {
                 this.thunder.on(this.callsign, 'onActionStartRequest', notification => {
-                    this.LOG(`${this.logtag} onActionStartRequest received: ${JSON.stringify(notification)}`);
+                    this.LOG(`onActionStartRequest received: ${JSON.stringify(notification)}`);
                     if (this._eventCb.has('onActionStartRequest')) {
                         this._eventCb.get('onActionStartRequest')(notification);
                     }
                 });
             }
         }).catch(error => {
-            this.ERR(`${this.logtag} getStatus error: ${error}`);
+            this.ERR(`getStatus error: ${error}`);
         });
     }
 
@@ -72,10 +76,10 @@ class AppAction {
     actionStart(intent, handlerAppId, initiator = GLOBALS?._selfclientAppName ?? '') {
         const param = { intent, handlerAppId, initiator };
         return this.thunder.call(this.callsign, 'actionStart', param).then(result => {
-            this.LOG(`${this.logtag} actionStart result: ${JSON.stringify(result)}`);
+            this.LOG(`actionStart result: ${JSON.stringify(result)}`);
             return result;
         }).catch(error => {
-            this.ERR(`${this.logtag} actionStart error: ${error}`);
+            this.ERR(`actionStart error: ${error}`);
             throw error;
         });
     }

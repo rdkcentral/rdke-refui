@@ -40,7 +40,7 @@ export default class XcastApi {
   /**
    * Function to activate the Xcast plugin
    */
-  activate(legacyMode) {
+  activate() {
     return new Promise((resolve, reject) => {
       this._thunder
         .call('Controller', 'activate', { callsign: this.callsign })
