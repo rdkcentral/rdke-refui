@@ -17,7 +17,7 @@
  * limitations under the License.
  **/
 import ThunderJS from 'ThunderJS';
-import { CONFIG } from '../Config/Config'
+import { CONFIG } from '../Config/Config.js'
 import { ThunderError } from './ThunderError.js';
 let instance = null
 export default class AppManager {

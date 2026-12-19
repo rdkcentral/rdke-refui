@@ -18,7 +18,7 @@
  **/
 
 import ThunderJS from 'ThunderJS';
-import { CONFIG } from '../Config/Config'
+import { CONFIG } from '../Config/Config.js'
 
 /**
  * Class for Xcast thunder plugin apis.

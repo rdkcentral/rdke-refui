@@ -17,7 +17,7 @@
  * limitations under the License.
  **/
 import ThunderJS from 'ThunderJS';
-import { CONFIG, GLOBALS } from '../Config/Config'
+import { CONFIG, GLOBALS } from '../Config/Config.js'
 
 class AppAction {
     constructor() {
