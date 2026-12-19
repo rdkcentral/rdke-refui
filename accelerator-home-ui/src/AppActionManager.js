@@ -74,7 +74,7 @@ class AppActionManager {
                 this.LOG(`onActionStartRequest: parsed intent string: ` + JSON.stringify(parsedIntent));
             } catch (err) {
                 this.ERR(`onActionStartRequest: Failed to parse intent string: ` + err);
-                return false;
+                return;
             }
             this._processAction(actionEventData.initiator, parsedIntent, actionEventData.handlerAppId);
         };

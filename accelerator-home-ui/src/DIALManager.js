@@ -22,6 +22,8 @@ import AppApi from '../src/api/AppApi.js';
 import { GLOBALS } from './Config/Config.js';
 import AppController from './AppController.js';
 import { ThunderError } from './api/ThunderError.js';
+import AppManager from './api/AppManagerApi.js';
+import packageManager from './api/PackageManagerApi.js';
 
 const appApi = new AppApi();
 let instance = null;
@@ -86,6 +88,43 @@ export default class DIALManager {
     } else {
       this.INFO = this.LOG = () => { };
     }
+    this.xcastAppIdMap = new Map();
+    this._registeredApps = [];
+  }
+
+  _getXcastAppId(applicationName) {
+    if (!applicationName) {
+      return null;
+    }
+    const appName = String(applicationName).trim();
+    if (this.xcastAppIdMap.has(appName)) {
+      return this.xcastAppIdMap.get(appName);
+    }
+    for (const [registeredName, appId] of this.xcastAppIdMap.entries()) {
+      if (registeredName.toLowerCase() === appName.toLowerCase()) {
+        return appId;
+      }
+    }
+    return null;
+  }
+
+  _registerXcastApplication(params, name, prefix, cors, appId, query = 'source_type=12', payload = `${name.toLowerCase()}_payload`, allowStop = 1) {
+    params.applications.push({
+      name,
+      appId,
+      prefix,
+      cors,
+      query,
+      payload,
+      allowStop
+    });
+    this.xcastAppIdMap.set(name, appId);
+    this.LOG("_registerXcastApplication params: " + JSON.stringify(params));
+    this.LOG("_registerXcastApplication xcastAppIdMap: " + JSON.stringify(Array.from(this.xcastAppIdMap.entries())));
+  }
+
+  _unregisterXcastApplication(appNames = []) {
+    this.xcastApi.unregisterApplications(appNames);
   }
 
   /**
@@ -134,7 +173,7 @@ export default class DIALManager {
     try {
       // get current status of the app state.
       const status = await this.xcastApi.setApplicationState(appState);
-      if (status == false) {
+      if (status === false) {
         throw new Error("Got false");
       }
     } catch (err) {
@@ -173,6 +212,17 @@ export default class DIALManager {
     await this.registerDialApplications();
 
     this.registerLifecycleListener();
+
+    this._xcastPackageChangeListener = (action, data) => {
+      if (action === 'installed' || action === 'uninstalled') {
+        this.LOG(`package changed (${action}), refreshing app registrations: ` + JSON.stringify(data));
+        this.WARN(`Xcast app registration refresh is not implemented yet.`);
+        this._registerXcastApplications(action, data?.appId).catch(err => {
+          this.ERR("Error refreshing Xcast app registrations: " + JSON.stringify(err));
+        });
+      }
+    };
+    this.appController.addPackageChangedListener(this._xcastPackageChangeListener);
 
     this.INFO("DIALManager.start() completed");
   }
@@ -228,27 +278,152 @@ export default class DIALManager {
         });
   }
 
-  async registerDialApplications() {
+  getRegisteredApps() {
+    return Promise.resolve(this._registeredApps);
+  }
 
-    const params = {
-        applications: []
-    };
+  resetRegisteredApps() {
+    this._registeredApps = [];
+  }
 
-    for (const appName in DIAL_APPS) {
-        try {
-            const app =DIAL_APPS[appName];
-
-            if (await this.appController.isPackageInstalled(app.id)) {
-                params.applications.push({
-                    name: appName,
-                    cors: app.cors
-                });
-            }
-        } catch (err) {
-            this.ERR(
-                `registerDialApplications(): ${err}`
-            );
+  updateRegisteredApps(payload) {
+    if (payload && payload.applications.length > 0) {
+      for (const app of payload.applications) {
+        let updated = false;
+        // replace this._registeredApps if it has the same name & appid
+        this._registeredApps.forEach((element, index) => {
+          this.LOG("updateRegisteredApps: comparing " + JSON.stringify(element) + " with " + JSON.stringify(app));
+          if (element.name === app.name && element.appid === app.appid) {
+            this._registeredApps[index] = app;
+            updated = true;
+          }
+        });
+        if (!updated) {
+          this._registeredApps.push(app);
         }
+      }
+    }
+    this.LOG("updateRegisteredApps: _registeredApps is " + JSON.stringify(this._registeredApps));
+  }
+
+  removeRegisteredApps(appNames = []) {
+    if (appNames && appNames.length > 0) {
+      this._registeredApps = this._registeredApps.filter(
+        (element) => !appNames.includes(element.name)
+      );
+    }
+    this.LOG("removeRegisteredApps: _registeredApps is " + JSON.stringify(this._registeredApps));
+  }
+
+
+  async _registerXcastApplications(action = null, dataAppId = null) {
+    try {
+      // Package manager related trigger.
+      if (action && dataAppId) {
+        const registered = await this.getRegisteredApps();
+        this.LOG("Currently registered applications: " + JSON.stringify(registered));
+        if (Array.isArray(registered) && dataAppId) {
+          const appNameToUnregister = registered.find(app => app?.appId === dataAppId || app?.appid === dataAppId);
+          if (appNameToUnregister && "uninstalled" === action) {
+            this.LOG("Unregistering application with appId: " + dataAppId + " and name: " + appNameToUnregister.name);
+            return this.xcastApi.unregisterApplications([appNameToUnregister.name]);
+          } else if (!appNameToUnregister && "installed" === action) {
+            this.LOG("Application: " + dataAppId + " installed, register now");
+            const config = await packageManager.getConfigForInstalledPackage(dataAppId);
+            const appName = config?.name || config?.applicationName;
+            if (!appName) {
+              this.WARN("Missing app name for package registration: " + JSON.stringify(config));
+              return;
+            }
+            const params = { applications: [] };
+            const rdkDialCfg = config?.configuration?.["urn:rdk:config:dial"];
+            const corsDomains = Array.isArray(rdkDialCfg?.corsDomains) ? [...rdkDialCfg.corsDomains] : [];
+            const query = "source_type=12";
+            this._registerXcastApplication(params, appName, "my" + appName, corsDomains.join(" "), dataAppId, query);
+            if (params.applications.length > 0) {
+              const success = await this.xcastApi.registerApplications(params);
+              if (true !== success?.success) {
+                throw new Error("Platform plugin interface rejected the application registration parameters payload");
+              } else {
+                this.LOG("Application registered successfully");
+              }
+              return;
+            }
+          } else {
+            this.LOG("No action required for application with appId: " + dataAppId + " and name: " + (appNameToUnregister?.name || "unknown"));
+          }
+        } else {
+          this.LOG("No registered applications found for appId: " + dataAppId);
+        }
+      } else {
+        // Initial registration flow.
+        const params = { applications: [] };
+        const res = await packageManager.getConfigListForInstalledPackages("dial");
+        const configs = Array.isArray(res) ? res : [];
+        const nextAppIdMap = new Map();
+
+        for (const config of configs) {
+          const appId = config?.id || config?.appId;
+          const appName = config?.name;
+
+          if (!appId || !appName) {
+            this.WARN("Skipping config with missing appId or name: " + JSON.stringify(config));
+            continue;
+          }
+
+          const rdkDialCfg = config?.configuration?.["urn:rdk:config:dial"];
+          if (!rdkDialCfg) continue;
+          const corsDomains = Array.isArray(rdkDialCfg?.corsDomains) ? [...rdkDialCfg.corsDomains] : [];
+
+          const query = "source_type=12";
+          this._registerXcastApplication(params, appName, "my" + appName, corsDomains.join(" "), appId, query);
+          nextAppIdMap.set(appName, appId);
+        }
+
+        if (params.applications.length === 0) {
+          this.WARN("Xcast: No supported applications isolated for registration pipeline");
+          return;
+        }
+
+        this.xcastAppIdMap = nextAppIdMap;
+
+        const success = await this.xcastApi.registerApplications(params);
+        if (true !== success?.success) {
+          throw new Error("Platform plugin interface rejected the application registration parameters payload");
+        } else {
+          this.LOG("Application registered successfully");
+        }
+      }
+    } catch (err) {
+      this.ERR(`_registerXcastApplications(): ${err}`);
+    }
+  }
+
+  async registerDialApplications() {
+    let params = { "applications": [] };
+    if (this.isLegacyMode) {
+      for (const appName in DIAL_APPS) {
+        try {
+          const app = DIAL_APPS[appName];
+
+          if (await this.appController.isPackageInstalled(app.id)) {
+            params.applications.push({
+              name: appName,
+              cors: app.cors
+            });
+          }
+        } catch (err) {
+          this.ERR(
+            `registerDialApplications(): ${err}`
+          );
+        }
+      }
+    } else {
+      try {
+        await this._registerXcastApplications();
+      } catch (err) {
+        this.ERR("Error fetching installed apps: " + JSON.stringify(err));
+      }
     }
 
     this.INFO(`Register DIAL apps: ${JSON.stringify(params)}`);

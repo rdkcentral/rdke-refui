@@ -33,8 +33,20 @@ export default class XcastApi {
     this.callsign = "org.rdk.Xcast";
     this.LOG("Xcast constructor");
     this._events = new Map();
-    this._registeredApps = [];
+  }
 
+  async _call(method, params = {}) {
+    try {
+      const result = await this._thunder.call(this.callsign, method, params);
+      this.INFO(`${method} result: ${JSON.stringify(result)}`);
+      if (result !== undefined && result !== null) {
+        return result;
+      }
+      throw new Error("Empty or invalid payload received");
+    } catch (err) {
+      this.ERR(`${method} error: ${JSON.stringify(err)}`);
+      throw err;
+    }
   }
 
   /**
@@ -100,7 +112,7 @@ export default class XcastApi {
         })
         .catch(err => {
           this.ERR("Activation failure: " + JSON.stringify(err));
-          reject('Xcast activation failed', err);
+          reject('Xcast activation failed');
         });
     });
   }
@@ -159,7 +171,7 @@ export default class XcastApi {
     return new Promise((resolve, reject) => {
       this._thunder.call(this.callsign, 'setStandbyBehavior',{ standbybehavior : state})
 		  .then(res => {
-			console.warn("Xcast setStandbyBehavior success: " + JSON.stringify(res));
+			    console.warn("Xcast setStandbyBehavior success: " + JSON.stringify(res));
           resolve(res)
         })
         .catch(err => {
@@ -246,6 +258,15 @@ export default class XcastApi {
         })
     })
   }
+
+  unregisterApplications(appNames = []) {
+    return this._call('unregisterApplications', { appNames })
+      .then((result) => {
+        return result;
+      })
+      .catch(() => false);
+  }
+
   static supportedApps() {
     let xcastApps = { AmazonInstantVideo: 'Amazon', YouTube: 'YouTube', Netflix: 'Netflix', YouTubeTV: "YouTubeTV" };
     return xcastApps;
