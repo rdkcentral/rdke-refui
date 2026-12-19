@@ -154,6 +154,13 @@ class AppActionManager {
     _handleAppLaunch(actionData, initiator, actionContext) {
         this.LOG(`_handleAppLaunch: ` + (initiator || '') + ' ' + JSON.stringify(actionData));
         if ("DIAL" === initiator) {
+            // CHECK: If actionData.intent.context does not exist; insert an empty object. Expected ?
+            if (!actionData.intent.context) {
+                actionData.intent.context = {
+                    source: initiator.toLowerCase()
+                };
+                this.LOG(`_handleAppLaunch: inserted context for intent: ` + JSON.stringify(actionData.intent));
+            }
             DIALManager.get().handleDialLaunchRequest({ id: actionData.appId, intent: actionData.intent });
         }
     }

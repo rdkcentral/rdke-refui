@@ -473,6 +473,7 @@ export default class DIALManager {
     }
 
     const isActive = this.appController.getAppLifecycleState(desc.id) === 'APP_STATE_ACTIVE';
+    this.INFO(`handleDialLaunchRequest: isActive=${isActive} intent=${JSON.stringify(data.intent)}`);
     if (isActive) {
       await this.appController.sendIntent(desc.id, data.intent);
     } else {
