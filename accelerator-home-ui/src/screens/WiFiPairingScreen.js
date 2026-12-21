@@ -97,7 +97,7 @@ export default class WifiPairingScreen extends Lightning.Component {
           mount: 0.5,
         },
         ShowPassword: {
-          x: 1390,
+          x: Language.get() === 'es' ? 1345 : 1390,
           y: 240,
           w: 300,
           h: 75,
