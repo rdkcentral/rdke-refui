@@ -255,7 +255,7 @@ export default class AppController {
           data.newState === "APP_STATE_PAUSED"
         ) {
           // Window was hidden while inactive; the platform only completes PAUSED -> ACTIVE after first frame, which needs visibility.
-          this.LOG('YASH : Showing resumed app window: ' + data.appInstanceId);
+          this.LOG('Showing resumed app window: ' + data.appInstanceId);
           await RDKWindowManager.get().setVisible(data.appInstanceId, true);
         } else if (data.appId === this.launchedAppId && data.newState === "APP_STATE_ACTIVE") {
           GLOBALS.topmostApp = data.appId;
