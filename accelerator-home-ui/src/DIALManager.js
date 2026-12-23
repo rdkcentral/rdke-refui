@@ -111,7 +111,7 @@ export default class DIALManager {
   _registerXcastApplication(params, name, prefix, cors, appId, query = 'source_type=12', payload = `${name.toLowerCase()}_payload`, allowStop = 1) {
     params.applications.push({
       name,
-      appId,
+      appid: appId, // IXCast JSON-RPC field is lowercase "appid"
       prefix,
       cors,
       query,
