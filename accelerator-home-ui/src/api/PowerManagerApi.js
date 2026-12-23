@@ -29,7 +29,7 @@ export const PowerState = {
 
 let instance = null
 /**
- * Class for Xcast thunder plugin apis.
+ * Class for Power thunder plugin apis.
  */
 export default class PowerManagerApi {
   constructor() {

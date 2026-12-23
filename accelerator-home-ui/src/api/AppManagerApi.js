@@ -17,7 +17,7 @@
  * limitations under the License.
  **/
 import ThunderJS from 'ThunderJS';
-import { CONFIG } from '../Config/Config'
+import { CONFIG } from '../Config/Config.js'
 import { ThunderError } from './ThunderError.js';
 let instance = null
 export default class AppManager {
@@ -66,23 +66,27 @@ export default class AppManager {
     });
   }
 
-  launchApp(appId,intent) {      
-    const thunderCall = "launchApp";
-    const params = { appId };
-    if (typeof intent === "string") {
-      params.intent = intent;
+    /* @private */
+    _serializeIntent(intent) {
+        // check with loose equality to catch 'undefined' as well and return ""
+        if (intent == null) return "";
+        return typeof intent === 'string' ? intent : JSON.stringify(intent);
     }
-    return this.thunder.call(
-      this.callsign, thunderCall, params,
-    ).then(result => {
-      this.LOG(thunderCall, " result:", JSON.stringify(result));
-      return result;
-    }).catch(err => {
-      this.handleThunderError(thunderCall, err);
-    });
-  }
 
-  
+    launchApp(appId,intent) {
+        const thunderCall = "launchApp";
+        const params = { appId };
+        params.intent = this._serializeIntent(intent);
+        return this.thunder.call(
+            this.callsign, thunderCall, params,
+        ).then(result => {
+            this.LOG(thunderCall, " result:", JSON.stringify(result));
+            return result;
+        }).catch(err => {
+            this.handleThunderError(thunderCall, err);
+        });
+    }
+
     getLoadedApps() {
         return new Promise((resolve, reject) => {
         this.thunder.call(this.callsign, 'getLoadedApps', {}).then(response => {
@@ -249,7 +253,8 @@ export default class AppManager {
     }
     sendIntent(appId,intent) {
         return new Promise((resolve, reject) => {
-        this.INFO("sendIntent called with appId: " + appId + " and intent: " + intent );
+            intent = this._serializeIntent(intent);
+            this.INFO("sendIntent called with appId: " + appId + " and intent: " + intent);
             this.thunder.call(this.callsign, 'sendIntent', { "appId":appId, "intent":intent })
                 .then(response => {
                     resolve(response)
