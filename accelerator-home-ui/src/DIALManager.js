@@ -24,6 +24,7 @@ import AppController from './AppController.js';
 import { ThunderError } from './api/ThunderError.js';
 import AppManager from './api/AppManagerApi.js';
 import packageManager from './api/PackageManagerApi.js';
+import PwrManager from './PowerManager.js';
 
 const appApi = new AppApi();
 let instance = null;
@@ -499,6 +500,8 @@ export default class DIALManager {
       this.ERR(`handleDialLaunchRequest(): app ${data.id} is not registered`);
       return;
     }
+
+    await PwrManager.turnON();
 
     const isActive = this.appController.getAppLifecycleState(appId) === 'APP_STATE_ACTIVE';
     this.INFO(`handleDialLaunchRequest: isActive=${isActive} appId=${appId} intent=${JSON.stringify(data.intent)}`);
