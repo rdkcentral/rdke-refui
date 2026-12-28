@@ -64,6 +64,8 @@ import AppController from './AppController.js';
 import userSettingsApi from './api/UserSettingsApi.js';
 import DIALManager from './DIALManager.js';
 import AppActionManager from './AppActionManager.js';
+import PwrManager from './PowerManager.js';
+
 var packageManager = new PackageManager();
 import SysSrvApi, { FWUpdateState, FWUpdateAvailableEnum } from './api/SystemServicesApi';
 import MaintMgrApi, { isMaintenanceActive } from './api/MaintenanceMgrApi';
@@ -491,6 +493,7 @@ export default class App extends Router.App {
 		this.tag("VideoScreen").alpha = alpha;
 		// this.tag("ScreenSaver").alpha = alpha;
 	}
+
 	_init() {
 		let self = this;
 		this.inactivityEngineInitialized = false;
@@ -540,6 +543,8 @@ export default class App extends Router.App {
 		}).catch(err => {
 			this.ERR("error while enabling displaysettings:" + JSON.stringify(err));
 		})
+
+		PwrManager.start();
 
 		thunder.on('Controller.1', 'all', noti => {
 			this.LOG("App controller notification:" + JSON.stringify(noti))
