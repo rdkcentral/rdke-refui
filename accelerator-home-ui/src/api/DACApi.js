@@ -383,12 +383,12 @@ export async function getInstalledDACApps() {
   return result;
 }
 
-export async function startDACApp(app) {
+export async function startDACApp(app, intent = null) {
   let result = false;
   console.log(`startDACApp ${JSON.stringify(app)}`);
 
   try {
-    await AppController.get().launch(app.id);
+    await AppController.get().launch(app.id, intent);
     result = true;
   } catch (err) {
     logError(`startDACApp(${app.id})`, new ThunderError("launchApplication()", err));

@@ -16,7 +16,7 @@
  * See the License for the specific language governing permissions and
  * limitations under the License.
  **/
-import { Lightning, Utils, Router, Language, Registry } from '@lightningjs/sdk'
+import { Lightning, Utils, Router, Language, Registry, Settings } from '@lightningjs/sdk'
 import AppApi from '../api/AppApi'
 import { CONFIG } from '../Config/Config'
 import Keymap from '../Config/Keymap'
@@ -59,6 +59,18 @@ export default class TopPanel extends Lightning.Component {
             wordWrapWidth: 1720,
             maxLines: 1,
           }
+        },
+        VersionText: {
+          x: 0,
+          y: 111,
+          mountY: 0.5,
+          text: {
+            fontSize: 20,
+            text: '',
+            textColor: 0xffb0b0b0,
+            fontFace: CONFIG.language.font,
+          },
+          alpha: 0.8,
         },
         Settings: {
           x: 1825 - 105 - 160 - 37 + 30,
@@ -133,12 +145,40 @@ export default class TopPanel extends Lightning.Component {
 
 
   _build() {
+    const platformVersion = Settings.get("platform", "version")
+    if (platformVersion) {
+      this.tag('VersionText').text.text = `v${platformVersion}`
+      this._updateVersionTextPosition()
+    }
+
     Registry.setInterval(() => {
       let _date = this._updateTime(this.zone)
       if (this.zone) {
         this.tag('Time').patch({ text: { text: _date.strTime } })
       }
     }, 1000)
+  }
+
+  _updateVersionTextPosition() {
+    const versionTextElement = this.tag('VersionText')
+    const settingsElement = this.tag('Settings')
+
+    // Settings icon position and width
+    const settingsX = settingsElement.x
+    const settingsWidth = settingsElement.w
+
+    // Calculate text width (approximate: 12 pixels per character at fontSize 20)
+    const textContent = versionTextElement.text.text
+    const charWidth = 12
+    const textWidth = textContent.length * charWidth
+
+    // Add margin/spacing from Settings icon
+    const marginFromSettings = 20
+
+    // Position text so it ends before Settings icon starts
+    const textX = settingsX - textWidth - marginFromSettings
+
+    versionTextElement.patch({ x: textX })
   }
 
   updateIcon(tagname, url) {

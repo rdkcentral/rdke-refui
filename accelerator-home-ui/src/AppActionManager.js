@@ -19,6 +19,7 @@
 
 import AppActionApi from './api/AppActionApis.js';
 import DIALManager from './DIALManager.js';
+import AppController from './AppController.js'
 
 const ActionType = {
     ACTION_APP_LAUNCH: 'org.rdk.app.launch',
@@ -41,8 +42,8 @@ class AppActionManager {
         this.callsign = 'org.rdk.AppActions';
         this.logtag = 'AppActionMgr: ';
         this.AppActionApi = AppActionApi.getInstance();
-        this.INFO = noop;
-        this.LOG = noop;
+        this.INFO = logger(console.info, this.logtag);
+        this.LOG = logger(console.log, this.logtag);
         this.ERR = logger(console.error, this.logtag);
         this.WARN = logger(console.warn, this.logtag);
         this.eventListeners = {};
@@ -66,7 +67,7 @@ class AppActionManager {
                 this.ERR(`onActionStartRequest: invalid payload - ${JSON.stringify(actionEventData)}`);
                 return;
             }
-            // intent is stringified JSON, needs to be parsed.
+            // intent is optional and stringified JSON, needs to be parsed.
             let parsedIntent = {};
             try {
                 parsedIntent = JSON.parse(actionEventData.intent);
@@ -82,123 +83,198 @@ class AppActionManager {
     }
 
     /* Private */
+    _isNonEmptyString(val) {
+        return typeof val === 'string' && val.trim().length > 0;
+    }
+
+    _isValidObject(val) {
+        return val && typeof val === 'object' && !Array.isArray(val);
+    }
+
+    /**
+     * { initiator: "string" // mandatory, intent: "string" // mandatory, handlerAppId: "string" // optional }
+     */
     _isValidActionEvent(data) {
-        if (!data || typeof data !== 'object' || Array.isArray(data)) {
-            this.ERR(`_isValidActionEvent: data is not a valid object`);
+        if (!this._isValidObject(data) || !this._isNonEmptyString(data.initiator) || !this._isNonEmptyString(data.intent)) {
+            this.ERR(`_isValidActionEvent: data is not a valid object or missing mandatory fields`);
             return false;
         }
 
         const { initiator, intent, handlerAppId } = data;
-        const isNonEmptyString = (val) => typeof val === 'string' && val.trim().length > 0;
 
         return (
-            isNonEmptyString(initiator) &&
-            isNonEmptyString(intent) &&
-            (handlerAppId == null || typeof handlerAppId === 'string')
+            this._isNonEmptyString(initiator) &&
+            this._isNonEmptyString(intent) &&
+            (handlerAppId == null || this._isNonEmptyString(handlerAppId))
         );
     }
 
+    /**
+     * { action: "string" // mandatory, data: "object" // optional, context: "object" // optional }
+     */
     _isValidIntent(intent) {
         if (!intent || typeof intent !== 'object' || Array.isArray(intent)) {
             this.ERR(`_isValidIntent: intent is not a valid object`);
+            this.ERR(`_isValidIntent: intent=` + JSON.stringify(intent));
             return false;
         }
 
-        const { actionType, actionData, actionContext } = intent;
-        const isNonEmptyString = (val) => typeof val === 'string' && val.trim().length > 0;
-
+        const { action, data, context } = intent;
         return (
-            isNonEmptyString(actionType) &&
-            (actionData == null || typeof actionData === 'object') &&
-            (actionContext == null || typeof actionContext === 'object')
+            this._isNonEmptyString(action) &&
+            (data == null || this._isValidObject(data)) &&
+            (context == null || this._isValidObject(context))
         );
     }
 
-    _processAction(initiator, intent, handlerAppId) {
-        if (!this._isValidIntent(intent)) {
-            this.ERR(`_processAction: intent is null or undefined or invalid`);
+    /**
+     * { actionType: "string" // mandatory , actionData: "object" // optional, actionContext: "object" // optional }
+     */
+    _isFormatValidFireboltAction(data) {
+        if (!this._isValidObject(data) || !this._isNonEmptyString(data.actionType)) {
+            this.ERR(`_isFormatValidFireboltAction: data is not a valid object or missing mandatory fields`);
+            this.ERR(`_isFormatValidFireboltAction: data=` + JSON.stringify(data));
+            return false;
+        }
+
+        const { actionType, actionData, actionContext } = data;
+
+        return (
+            this._isNonEmptyString(actionType) &&
+            (actionData == null || this._isValidObject(actionData)) &&
+            (actionContext == null || this._isValidObject(actionContext))
+        );
+    }
+
+    _processAction(initiator, data, handlerAppId) {
+        // For testing intent event - trigger an intent.
+        if (handlerAppId === 'com.rdkcentral.refui' && data?.action === 'home' && data?.context?.source === 'send-intent') {
+            let intent = { action: 'home', context: { source: 'send-intent' }, data: { value: 'received' } };
+            this.LOG('_processAction: sending test intent to com.rdkcentral.fbttest:' + JSON.stringify(intent));
+            AppController.get().sendIntent('com.rdkcentral.fbttest', intent);
             return;
         }
 
-        const { actionType, actionData, actionContext } = intent;
-        this.LOG(`_processAction: actionType=` + actionType);
+        if (this._isFormatValidFireboltAction(data)) {
+            const { actionType, actionData, actionContext } = data;
+            this.LOG(`_processAction: actionType=` + actionType);
 
-        switch (actionType) {
-            case ActionType.ACTION_APP_LAUNCH:
-                this._handleAppLaunch(actionData, initiator, actionContext);
-                break;
-            case ActionType.ACTION_METRICS_SEND:
-                this._handleMetricsSend(actionData, actionContext);
-                break;
-            case ActionType.ACTION_WATCHHISTORY_SEND:
-                this._handleWatchHistorySend(actionData, actionContext);
-                break;
-            case ActionType.ACTION_DAB_REQUEST:
-                this._handleDABRequest(actionData, actionContext);
-                break;
-            case ActionType.ACTION_APITOKEN_SET:
-                this._handleAPITokenSet(actionData, actionContext);
-                break;
-            case ActionType.ACTION_SIGNEDIN_SET:
-                this._handleSignedInSet(actionData, actionContext);
-                break;
-            case ActionType.ACTION_IDENTIFIER_SET:
-                this._handleIdentifierSet(actionData, actionContext);
-                break;
-            default:
-                this.WARN(`_processAction: unknown actionType=` + actionType);
+            switch (actionType) {
+                case ActionType.ACTION_APP_LAUNCH:
+                    this._handleLaunchAction(actionData, initiator, actionContext);
+                    break;
+                case ActionType.ACTION_METRICS_SEND:
+                    this._handleMetricsSendAction(actionData, actionContext);
+                    break;
+                case ActionType.ACTION_WATCHHISTORY_SEND:
+                    this._handleWatchHistorySendAction(actionData, actionContext);
+                    break;
+                case ActionType.ACTION_DAB_REQUEST:
+                    this._handleDABRequestAction(actionData, actionContext);
+                    break;
+                case ActionType.ACTION_APITOKEN_SET:
+                    this._handleAPITokenSetAction(actionData, actionContext);
+                    break;
+                case ActionType.ACTION_SIGNEDIN_SET:
+                    this._handleSignedInSetAction(actionData, actionContext);
+                    break;
+                case ActionType.ACTION_IDENTIFIER_SET:
+                    this._handleIdentifierSetAction(actionData, actionContext);
+                    break;
+                default:
+                    this.WARN(`_processAction: unknown actionType=` + actionType);
+            }
         }
     }
 
-    _handleAppLaunch(actionData, initiator, actionContext) {
-        this.LOG(`_handleAppLaunch: ` + (initiator || '') + ' ' + JSON.stringify(actionData));
-        if (!initiator || !actionData) {
-            this.ERR(`_handleAppLaunch: Missing initiator or actionData`);
+    /**
+     * org.rdk.app.launch actionData format
+     * actionData = { appId: string //mandatory, intent: object //mandatory }
+     */
+    _isValidLaunchActionFormat(actionData) {
+        return actionData && typeof actionData.appId === 'string' && typeof actionData.intent === 'object';
+    }
+
+    /**
+     * org.rdk.app.metrics.send actionData format
+     * actionData = { appId: string //mandatory, fireboltMethod: string //mandatory,
+     *                environment: string //optional, timestamp: integer //mandatory, payload: object //mandatory }
+     */
+    _isValidMetricsSendActionFormat(actionData) {
+        return actionData && typeof actionData.appId === 'string' && actionData.appId.length > 0 &&
+               typeof actionData.fireboltMethod === 'string' && actionData.fireboltMethod.length > 0 &&
+               (typeof actionData.environment === 'undefined' || typeof actionData.environment === 'string') &&
+               typeof actionData.timestamp === 'number' &&
+               typeof actionData.payload === 'object';
+    }
+
+    /**
+     * org.rdk.dab.request actionData format
+     * actionData = { topic: string //mandatory, correlationData: string //mandatory, payload: object //mandatory }
+     */
+    _isValidDABRequestActionFormat(actionData) {
+        return actionData && typeof actionData.topic === 'string' && actionData.topic.length > 0 &&
+               typeof actionData.correlationData === 'string' && actionData.correlationData.length > 0 &&
+               typeof actionData.payload === 'object';
+    }
+
+    /** Various action handlers */
+    _handleLaunchAction(actionData, initiator, actionContext) {
+        if (!initiator || !actionData || !this._isValidLaunchActionFormat(actionData)) {
+            this.ERR(`_handleLaunchAction: Missing initiator or actionData or invalid format`);
+            this.ERR(`_handleLaunchAction: initiator=` + (initiator || '') + ', actionData='
+                     + JSON.stringify(actionData) + ', actionContext=' + JSON.stringify(actionContext));
             return;
         }
         if ("DIAL" === initiator) {
-            if (!actionData.appId || !actionData.intent) {
-                this.ERR(`_handleAppLaunch: DIAL - Missing mandatory fields appId or intent`);
-                return;
-            }
             if (!actionData.intent.context) {
                 actionData.intent.context = {
                     source: initiator.toLowerCase()
                 };
-                this.LOG(`_handleAppLaunch: inserted context for intent: ` + JSON.stringify(actionData.intent));
+                this.LOG(`_handleLaunchAction: inserted context for intent: ` + JSON.stringify(actionData.intent));
             }
             DIALManager.get().handleDialLaunchRequest({ id: actionData.appId, intent: actionData.intent })
-                .catch(err => this.ERR(`_handleAppLaunch: DIAL launch failed: ${err}`));
+                .catch(err => this.ERR(`_handleLaunchAction: DIAL launch failed: ${err}`));
         }
     }
 
-    _handleMetricsSend(actionData, actionContext) {
-        this.LOG(`_handleMetricsSend: ` + JSON.stringify(actionData));
+    _handleMetricsSendAction(actionData, actionContext) {
+        this.LOG(`_handleMetricsSend: ` + JSON.stringify(actionData) + ', actionContext=' + JSON.stringify(actionContext));
         // TODO: Delegate to metrics handler
+        this.WARN('_handleMetricsSendAction: Not implemented yet.');
     }
 
-    _handleWatchHistorySend(actionData, actionContext) {
-        this.LOG(`_handleWatchHistorySend: ` + JSON.stringify(actionData));
+    _handleWatchHistorySendAction(actionData, actionContext) {
+        this.LOG(`_handleWatchHistorySend: ` + JSON.stringify(actionData) + ', actionContext=' + JSON.stringify(actionContext));
         // TODO: Delegate to watch history handler
+        this.WARN('_handleWatchHistorySendAction: Not implemented yet.');
     }
 
-    _handleDABRequest(actionData, actionContext) {
-        this.LOG(`_handleDABRequest: ` + JSON.stringify(actionData));
-        // TODO: Delegate to DABManager for processing
+    _handleDABRequestAction(actionData, actionContext) {
+        if (!actionData || !this._isValidDABRequestActionFormat(actionData)) {
+            this.ERR(`_handleDABRequestAction: Missing actionData or invalid format`);
+            this.ERR(`_handleDABRequestAction: actionData=` + JSON.stringify(actionData) + ', actionContext=' + JSON.stringify(actionContext));
+            return;
+        }
+        // TODO: Delegate to DAB request handler
+        this.WARN('_handleDABRequestAction: Not implemented yet.');
     }
 
-    _handleAPITokenSet(actionData, actionContext) {
-        this.LOG(`_handleAPITokenSet: ` + JSON.stringify(actionData));
+    _handleAPITokenSetAction(actionData, actionContext) {
+        this.LOG(`_handleAPITokenSet: ` + JSON.stringify(actionData) + ', actionContext=' + JSON.stringify(actionContext));
         // TODO: Handle API token set action
+        this.WARN('_handleAPITokenSetAction: Not implemented yet.');
     }
 
-    _handleSignedInSet(actionData, actionContext) {
-        this.LOG(`_handleSignedInSet: ` + JSON.stringify(actionData));
+    _handleSignedInSetAction(actionData, actionContext) {
+        this.LOG(`_handleSignedInSet: ` + JSON.stringify(actionData) + ', actionContext=' + JSON.stringify(actionContext));
         // TODO: Handle signed in state set action
+        this.WARN('_handleSignedInSetAction: Not implemented yet.');
     }
 
-    _handleIdentifierSet(actionData, actionContext) {
-        this.LOG(`_handleIdentifierSet: ` + JSON.stringify(actionData));
+    _handleIdentifierSetAction(actionData, actionContext) {
+        this.LOG(`_handleIdentifierSet: ` + JSON.stringify(actionData) + ', actionContext=' + JSON.stringify(actionContext));
+        this.WARN('_handleIdentifierSetAction: Not implemented yet.');
         // TODO: Handle identifier set action
     }
 }
